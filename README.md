@@ -21,6 +21,8 @@ Ollama is the default backend. The optional [Strata backend](docs/strata.md) and
 
 ## Latest end-to-end result
 
+In the November 28–30 prototype trials, Wordfreq-4 through Wordfreq-6 each completed the workflow and passed independent checks. One Snake build passed 14 of 15 held-out browser cases, and the next stopped in planning. [Seven-trial summary](docs/development-summary-2026-11-30.md)
+
 The fresh browser Snake project completed on November 25 after four orchestrator repair rounds and five execution attempts. The final unattended continuation took 34m17s and passed 22 independent tests, five smoke tests, 15 trusted Chromium checks, mobile verification, code review with no findings, final acceptance and delivery. It completed one OpenCode compaction. See the [Snake results and repair timeline](docs/snake-end-to-end-2026-11-25.md), [daily summary](docs/development-summary-2026-11-25.md#later-work-a-fresh-browser-snake-project) and [machine-readable report](benchmarks/reports/snake-recovery-2026-11-25.json).
 
 ## Workflows
