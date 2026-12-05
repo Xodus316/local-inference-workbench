@@ -1,0 +1,131 @@
+{
+  "gpu": "RTX 3090 24 GiB",
+  "engine": "qwen4-opt a8f4598",
+  "weight_revision_q8": "85a51187d937d87d799be9a10fa30732ee31432c",
+  "context": 200000,
+  "effort": "high",
+  "seed": 11,
+  "timing_fixture": "near-full-code",
+  "cases": [
+    {
+      "configuration": "UD-IQ4_XS, previous optimized run",
+      "prefill_setting": "512",
+      "lookup_io": "ram",
+      "kv": "int8",
+      "request_wall_s": 122.743,
+      "load_s": 94.813,
+      "usage": {
+        "prompt_tokens": 195877,
+        "completion_tokens": 384,
+        "total_tokens": 196261,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 384
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 195877,
+        "prompt_ms": 120370.3,
+        "prompt_per_token_ms": 0.615,
+        "prompt_per_second": 1627.3,
+        "predicted_n": 384,
+        "predicted_ms": 2213.8,
+        "predicted_per_token_ms": 5.765,
+        "predicted_per_second": 173.5,
+        "draft_n": 317,
+        "draft_n_accepted": 176
+      },
+      "adapter_peak_mib": {
+        "dedicated_mib": 23597.6,
+        "shared_mib": 881.5
+      }
+    },
+    {
+      "configuration": "Q8_0, mapped host experts",
+      "prefill_setting": "auto:8192",
+      "lookup_io": "mmap",
+      "kv": "int8",
+      "request_wall_s": 539.538,
+      "load_s": 168.724,
+      "usage": {
+        "prompt_tokens": 195877,
+        "completion_tokens": 384,
+        "total_tokens": 196261,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 384
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 195877,
+        "prompt_ms": 388580.4,
+        "prompt_per_token_ms": 1.984,
+        "prompt_per_second": 504.1,
+        "predicted_n": 384,
+        "predicted_ms": 150882.6,
+        "predicted_per_token_ms": 392.923,
+        "predicted_per_second": 2.5,
+        "draft_n": 299,
+        "draft_n_accepted": 158
+      },
+      "adapter_peak_mib": {
+        "dedicated_mib": 23926.0,
+        "shared_mib": 1255.7
+      }
+    },
+    {
+      "configuration": "Q8_0, resident host experts",
+      "prefill_setting": "auto:8192",
+      "lookup_io": "mmap",
+      "kv": "int8",
+      "request_wall_s": 516.355,
+      "load_s": 259.404,
+      "usage": {
+        "prompt_tokens": 195877,
+        "completion_tokens": 384,
+        "total_tokens": 196261,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 384
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 195877,
+        "prompt_ms": 506001.9,
+        "prompt_per_token_ms": 2.583,
+        "prompt_per_second": 387.1,
+        "predicted_n": 384,
+        "predicted_ms": 10273.8,
+        "predicted_per_token_ms": 26.755,
+        "predicted_per_second": 37.4,
+        "draft_n": 272,
+        "draft_n_accepted": 170
+      },
+      "adapter_peak_mib": {
+        "dedicated_mib": 23819.1,
+        "shared_mib": 1227.1
+      }
+    }
+  ],
+  "q8_snake": {
+    "seed": 1,
+    "status": "stopped_unscored",
+    "lookup_gib_locked": 20.27,
+    "off_gpu_experts_gib_resident": 18.18,
+    "prefill_slots_with_ram_copy": 459,
+    "prefill_slots_lendable": 750,
+    "implementation_files_delivered": 0,
+    "browser_suite_ran": false,
+    "passed_cases": null,
+    "note": "The replay client disconnected before applying a generated write call."
+  }
+}
