@@ -1,0 +1,320 @@
+{
+  "model": "Qwen4-35B-A3B UD-IQ4_XS",
+  "gpu": "RTX 3090 24 GiB",
+  "window": 200000,
+  "fork_revision": "a8f45982ba0c63d767e16536334919e94bac1e0b",
+  "decode_trials": [
+    {
+      "configuration": "qwen4-opt MTP INT8",
+      "seed": 11,
+      "receipt_sha256": "cb48c0832f8dde2059be53f2046e0c654cbd702e84c216676006f08dae2357d0",
+      "samples": {
+        "near-full-code": {
+          "input_tokens": 195877,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 173.5,
+          "wall_s": 122.7426542000012
+        },
+        "near-full-prose": {
+          "input_tokens": 195877,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 174.5,
+          "wall_s": 121.91876670000056
+        },
+        "generation": {
+          "input_tokens": 195866,
+          "output_tokens": 2048,
+          "reused_tokens": 0,
+          "decode_tok_s": 228.9,
+          "wall_s": 126.7579564000007
+        },
+        "followup": {
+          "input_tokens": 197963,
+          "output_tokens": 23,
+          "reused_tokens": 0,
+          "decode_tok_s": 209.7,
+          "wall_s": 111.42031880000104
+        }
+      },
+      "followup_correct": false,
+      "peak_dedicated_adapter_mib": 23598.6,
+      "native_tool_probe_passed": true
+    },
+    {
+      "configuration": "qwen4-opt MTP INT8",
+      "seed": 47,
+      "receipt_sha256": "36a10e4e6066bcbfd5176628a8287d665eb98cbea5a202afdc9efccdaac6f13a",
+      "samples": {
+        "near-full-code": {
+          "input_tokens": 195915,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 170.3,
+          "wall_s": 119.87199769999825
+        },
+        "near-full-prose": {
+          "input_tokens": 195915,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 168.7,
+          "wall_s": 119.9263465999993
+        },
+        "generation": {
+          "input_tokens": 195904,
+          "output_tokens": 2048,
+          "reused_tokens": 0,
+          "decode_tok_s": 186.1,
+          "wall_s": 132.61085710000043
+        },
+        "followup": {
+          "input_tokens": 198001,
+          "output_tokens": 18,
+          "reused_tokens": 0,
+          "decode_tok_s": 184.2,
+          "wall_s": 125.2987520000006
+        }
+      },
+      "followup_correct": true,
+      "peak_dedicated_adapter_mib": 24013.7,
+      "native_tool_probe_passed": true
+    },
+    {
+      "configuration": "Seppia DFlash2 Seal2",
+      "seed": 11,
+      "receipt_sha256": "8abae6b78aedf4447d4ad10a3bda554ee63fee82b42c30d3e9efd27930b932df",
+      "samples": {
+        "near-full-code": {
+          "input_tokens": 195863,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 125.22930122645,
+          "wall_s": 48.292952399999194
+        },
+        "near-full-prose": {
+          "input_tokens": 195863,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 116.21178036638983,
+          "wall_s": 48.63516039999922
+        },
+        "generation": {
+          "input_tokens": 195853,
+          "output_tokens": 2048,
+          "reused_tokens": 0,
+          "decode_tok_s": 178.6688333697891,
+          "wall_s": 56.822105600000214
+        },
+        "followup": {
+          "input_tokens": 197950,
+          "output_tokens": 13,
+          "reused_tokens": 197900,
+          "decode_tok_s": 229.3591352166713,
+          "wall_s": 0.10758130000067467
+        }
+      },
+      "followup_correct": true
+    },
+    {
+      "configuration": "Seppia DFlash2 Seal2",
+      "seed": 47,
+      "receipt_sha256": "29237a2ce064837c83372b9e409012ef39a1af8085cb59c8c33709771bb42fde",
+      "samples": {
+        "near-full-code": {
+          "input_tokens": 195901,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 135.90581195814735,
+          "wall_s": 48.11643270000059
+        },
+        "near-full-prose": {
+          "input_tokens": 195901,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 118.16431030633917,
+          "wall_s": 48.57106059999933
+        },
+        "generation": {
+          "input_tokens": 195891,
+          "output_tokens": 2048,
+          "reused_tokens": 0,
+          "decode_tok_s": 237.43633073601012,
+          "wall_s": 53.973570799998924
+        },
+        "followup": {
+          "input_tokens": 197988,
+          "output_tokens": 13,
+          "reused_tokens": 197938,
+          "decode_tok_s": 226.4562538319465,
+          "wall_s": 0.10845169999993232
+        }
+      },
+      "followup_correct": true
+    },
+    {
+      "configuration": "Seppia DFlash2 FP8",
+      "seed": 11,
+      "receipt_sha256": "181916a378d111fac6b527c99c30ceb9b1e55b9c93c0a4f3f14bd2d9c95443cd",
+      "samples": {
+        "near-full-code": {
+          "input_tokens": 195863,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 158.7700639792203,
+          "wall_s": 34.9868062000005
+        },
+        "near-full-prose": {
+          "input_tokens": 195863,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 133.83725662650176,
+          "wall_s": 35.51461460000064
+        },
+        "generation": {
+          "input_tokens": 195853,
+          "output_tokens": 2048,
+          "reused_tokens": 0,
+          "decode_tok_s": 271.455664136056,
+          "wall_s": 40.26085690000036
+        },
+        "followup": {
+          "input_tokens": 197950,
+          "output_tokens": 13,
+          "reused_tokens": 197900,
+          "decode_tok_s": 191.47631686879546,
+          "wall_s": 0.20931000000018685
+        }
+      },
+      "followup_correct": true
+    },
+    {
+      "configuration": "Seppia DFlash2 FP8",
+      "seed": 47,
+      "receipt_sha256": "7092321c9960667785d55a462cad37dcaa9298f7243003f89a650c24f68f8222",
+      "samples": {
+        "near-full-code": {
+          "input_tokens": 195901,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 132.20556253827405,
+          "wall_s": 38.06285799999932
+        },
+        "near-full-prose": {
+          "input_tokens": 195901,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "decode_tok_s": 113.9160253492614,
+          "wall_s": 38.5309103999989
+        },
+        "generation": {
+          "input_tokens": 195891,
+          "output_tokens": 2048,
+          "reused_tokens": 0,
+          "decode_tok_s": 199.59294634253,
+          "wall_s": 45.16713870000058
+        },
+        "followup": {
+          "input_tokens": 197988,
+          "output_tokens": 17,
+          "reused_tokens": 197938,
+          "decode_tok_s": 315.21988586715383,
+          "wall_s": 0.1011925999991945
+        }
+      },
+      "followup_correct": false
+    }
+  ],
+  "snake_draws": [
+    {
+      "configuration": "qwen4-opt MTP INT8",
+      "seed": 1,
+      "passed": true,
+      "verified_cases": 22,
+      "files_written": 4,
+      "wall_s": 477.07800899999893,
+      "generation_wall_s": 454.5808030999997,
+      "model_requests": 11,
+      "generated_tokens": 40959,
+      "max_input_tokens": 54523,
+      "request_log_sha256": "861adf374b5dd051a7d80a28f2b3ccd841b2c4f137bc88ee639d937bea8b829b",
+      "verifier_sha256": "0ff5764435cb91c592cba7e9b59113bda98a0de55f169fb63cb58b1aa0a0ae3a",
+      "frozen_request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11"
+    },
+    {
+      "configuration": "qwen4-opt MTP INT8",
+      "seed": 2,
+      "passed": true,
+      "verified_cases": 22,
+      "files_written": 4,
+      "wall_s": 523.0511286000001,
+      "generation_wall_s": 501.2483503000003,
+      "model_requests": 9,
+      "generated_tokens": 49730,
+      "max_input_tokens": 56626,
+      "request_log_sha256": "a4eadb649a7331e8f38606cd3e2b4b80d11ee01b2b7bcf378eb7c5bcda078713",
+      "verifier_sha256": "53bd4b6dbf334cc62c633094f0c81d0176f81c746ea913f7c882c90664f58418",
+      "frozen_request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11"
+    },
+    {
+      "configuration": "qwen4-opt MTP INT8",
+      "seed": 3,
+      "passed": true,
+      "verified_cases": 22,
+      "files_written": 4,
+      "wall_s": 332.8112317999985,
+      "generation_wall_s": 311.7366355999984,
+      "model_requests": 7,
+      "generated_tokens": 35418,
+      "max_input_tokens": 42723,
+      "request_log_sha256": "2037839411edee8301cfedcbadefa793a26825303197c86f6c2fa94c9bfcd00b",
+      "verifier_sha256": "09eec19baaf0b3d560ba2df4fea43ad6ee0826edc14e96b72a62043f43e9b5ed",
+      "frozen_request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11"
+    },
+    {
+      "configuration": "Seppia DFlash2 Seal2",
+      "seed": 1,
+      "passed": true,
+      "verified_cases": 22,
+      "files_written": 4,
+      "wall_s": 59.80747330000304,
+      "generation_wall_s": 37.6211495000025,
+      "model_requests": 6,
+      "generated_tokens": 6327,
+      "max_input_tokens": 12561,
+      "request_log_sha256": "7581974c2541bc2cb59ba6a44196b037bde9630c12d3248fd93fffb4bc8a1e91",
+      "verifier_sha256": "00619f296e24112b210446eed0fe77eb1601a602612c2000bd680fc770aec95c",
+      "frozen_request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11"
+    },
+    {
+      "configuration": "Seppia DFlash2 Seal2",
+      "seed": 2,
+      "passed": false,
+      "verified_cases": null,
+      "files_written": 0,
+      "wall_s": 42.296621100002085,
+      "generation_wall_s": 42.29616750000059,
+      "model_requests": 2,
+      "generated_tokens": 5584,
+      "max_input_tokens": 6894,
+      "request_log_sha256": "82eef212586bc22d9ede7b4887cf5d0d307117cf13856979a543ff239bc6f26b",
+      "verifier_sha256": null,
+      "frozen_request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11"
+    },
+    {
+      "configuration": "Seppia DFlash2 Seal2",
+      "seed": 3,
+      "passed": true,
+      "verified_cases": 22,
+      "files_written": 4,
+      "wall_s": 165.7232124000002,
+      "generation_wall_s": 144.4229099999975,
+      "model_requests": 6,
+      "generated_tokens": 26762,
+      "max_input_tokens": 33607,
+      "request_log_sha256": "518959fc88f56536795d759259908d02684671ef8d50c3f82adc9bcb34d4d228",
+      "verifier_sha256": "761f4c2ffd6511811b92ae7d47047db308d3628faefdf724685924742cf2656d",
+      "frozen_request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11"
+    }
+  ]
+}
