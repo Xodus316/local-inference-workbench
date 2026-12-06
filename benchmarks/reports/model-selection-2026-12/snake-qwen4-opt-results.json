@@ -1,0 +1,354 @@
+{
+  "batch": "B11",
+  "scheduled": 41,
+  "outcomes": {
+    "1": {
+      "pass": 3
+    },
+    "2": {
+      "fail": 12,
+      "pass": 3
+    },
+    "3": {
+      "pass": 2,
+      "fail": 1
+    },
+    "4": {
+      "fail": 2,
+      "withdrawn": 1
+    },
+    "5": {
+      "fail": 2,
+      "withdrawn": 1
+    },
+    "6": {
+      "pass": 3
+    },
+    "7": {
+      "pass": 9,
+      "fail": 2
+    }
+  },
+  "throughput": [
+    {
+      "step": 1,
+      "backend": "hyperqwen",
+      "completion_tokens": 18824,
+      "native_seconds": 158.931,
+      "requests": 3,
+      "output_tokens_s": 118.44
+    },
+    {
+      "step": 1,
+      "backend": "qwen4-opt",
+      "completion_tokens": 19287,
+      "native_seconds": 100.586,
+      "requests": 3,
+      "output_tokens_s": 191.75
+    },
+    {
+      "step": 2,
+      "backend": "qwen4-opt",
+      "completion_tokens": 63785,
+      "native_seconds": 346.016,
+      "requests": 15,
+      "output_tokens_s": 184.34
+    },
+    {
+      "step": 3,
+      "backend": "qwen4-opt",
+      "completion_tokens": 105271,
+      "native_seconds": 1098.532,
+      "requests": 38,
+      "output_tokens_s": 95.83
+    },
+    {
+      "step": 4,
+      "backend": "qwen4-opt",
+      "completion_tokens": 5136,
+      "native_seconds": 28.506,
+      "requests": 2,
+      "output_tokens_s": 180.17
+    },
+    {
+      "step": 5,
+      "backend": "hyperqwen",
+      "completion_tokens": 366580,
+      "native_seconds": 3290.131,
+      "requests": 19,
+      "output_tokens_s": 111.42
+    },
+    {
+      "step": 5,
+      "backend": "qwen4-opt",
+      "completion_tokens": 329369,
+      "native_seconds": 1664.851,
+      "requests": 18,
+      "output_tokens_s": 197.84
+    },
+    {
+      "step": 6,
+      "backend": "qwen4-opt",
+      "completion_tokens": 78492,
+      "native_seconds": 788.279,
+      "requests": 25,
+      "output_tokens_s": 99.57
+    },
+    {
+      "step": 7,
+      "backend": "qwen4-opt",
+      "completion_tokens": 180704,
+      "native_seconds": 1007.986,
+      "requests": 11,
+      "output_tokens_s": 179.27
+    }
+  ],
+  "draws": [
+    {
+      "step": 1,
+      "fixture": "6a18e08d7848d0a1ae9ec81d310bc543e1271905a599ff245c3f76441a585e8d",
+      "seed": 1,
+      "outcome": "pass"
+    },
+    {
+      "step": 1,
+      "fixture": "6a18e08d7848d0a1ae9ec81d310bc543e1271905a599ff245c3f76441a585e8d",
+      "seed": 2,
+      "outcome": "pass"
+    },
+    {
+      "step": 1,
+      "fixture": "6a18e08d7848d0a1ae9ec81d310bc543e1271905a599ff245c3f76441a585e8d",
+      "seed": 3,
+      "outcome": "pass"
+    },
+    {
+      "step": 2,
+      "fixture": "46fe447b6c29c64b6926ad243ad8af8c39d38f280a739e209e970e1442dc7446",
+      "seed": 1,
+      "outcome": "fail"
+    },
+    {
+      "step": 2,
+      "fixture": "46fe447b6c29c64b6926ad243ad8af8c39d38f280a739e209e970e1442dc7446",
+      "seed": 2,
+      "outcome": "fail"
+    },
+    {
+      "step": 2,
+      "fixture": "46fe447b6c29c64b6926ad243ad8af8c39d38f280a739e209e970e1442dc7446",
+      "seed": 3,
+      "outcome": "fail"
+    },
+    {
+      "step": 2,
+      "fixture": "b22617d2b7b1b1e799a64ff95ddb2e0703effdc7cf247d05edec0100b6c75780",
+      "seed": 1,
+      "outcome": "fail"
+    },
+    {
+      "step": 2,
+      "fixture": "b22617d2b7b1b1e799a64ff95ddb2e0703effdc7cf247d05edec0100b6c75780",
+      "seed": 2,
+      "outcome": "fail"
+    },
+    {
+      "step": 2,
+      "fixture": "b22617d2b7b1b1e799a64ff95ddb2e0703effdc7cf247d05edec0100b6c75780",
+      "seed": 3,
+      "outcome": "fail"
+    },
+    {
+      "step": 2,
+      "fixture": "d9f597d98a6fca99bbdd6d94511767710606c8b8887ffd279fc4fd3277214d59",
+      "seed": 1,
+      "outcome": "fail"
+    },
+    {
+      "step": 2,
+      "fixture": "d9f597d98a6fca99bbdd6d94511767710606c8b8887ffd279fc4fd3277214d59",
+      "seed": 2,
+      "outcome": "fail"
+    },
+    {
+      "step": 2,
+      "fixture": "d9f597d98a6fca99bbdd6d94511767710606c8b8887ffd279fc4fd3277214d59",
+      "seed": 3,
+      "outcome": "pass"
+    },
+    {
+      "step": 2,
+      "fixture": "e35c721311c60f70e10b13cc60d6fbdf1871139a0ff003dd363652df1da4c29f",
+      "seed": 1,
+      "outcome": "fail"
+    },
+    {
+      "step": 2,
+      "fixture": "e35c721311c60f70e10b13cc60d6fbdf1871139a0ff003dd363652df1da4c29f",
+      "seed": 2,
+      "outcome": "fail"
+    },
+    {
+      "step": 2,
+      "fixture": "e35c721311c60f70e10b13cc60d6fbdf1871139a0ff003dd363652df1da4c29f",
+      "seed": 3,
+      "outcome": "fail"
+    },
+    {
+      "step": 2,
+      "fixture": "e66f1d844428ac5777838a0a89d21d7685e57c5203dc26c8fe7550e38108231a",
+      "seed": 1,
+      "outcome": "pass"
+    },
+    {
+      "step": 2,
+      "fixture": "e66f1d844428ac5777838a0a89d21d7685e57c5203dc26c8fe7550e38108231a",
+      "seed": 2,
+      "outcome": "pass"
+    },
+    {
+      "step": 2,
+      "fixture": "e66f1d844428ac5777838a0a89d21d7685e57c5203dc26c8fe7550e38108231a",
+      "seed": 3,
+      "outcome": "fail"
+    },
+    {
+      "step": 3,
+      "fixture": "712279fd4988a7efee3dc325a4a13e9d18f6094be2aaa51b63e811543cd1ee1a",
+      "seed": 1,
+      "outcome": "pass"
+    },
+    {
+      "step": 3,
+      "fixture": "712279fd4988a7efee3dc325a4a13e9d18f6094be2aaa51b63e811543cd1ee1a",
+      "seed": 2,
+      "outcome": "fail"
+    },
+    {
+      "step": 3,
+      "fixture": "712279fd4988a7efee3dc325a4a13e9d18f6094be2aaa51b63e811543cd1ee1a",
+      "seed": 3,
+      "outcome": "pass"
+    },
+    {
+      "step": 4,
+      "fixture": "8ab71cca1f73e52c5cd2994659b5dfb7a494cccb4d3a6420baa5a210394fffe2",
+      "seed": 1,
+      "outcome": "fail"
+    },
+    {
+      "step": 4,
+      "fixture": "8ab71cca1f73e52c5cd2994659b5dfb7a494cccb4d3a6420baa5a210394fffe2",
+      "seed": 2,
+      "outcome": "fail"
+    },
+    {
+      "step": 4,
+      "fixture": "8ab71cca1f73e52c5cd2994659b5dfb7a494cccb4d3a6420baa5a210394fffe2",
+      "seed": 3,
+      "outcome": "withdrawn"
+    },
+    {
+      "step": 5,
+      "fixture": "52e482249113d805a4e001abcf7d467c353e340e4dea0510921f8e675fefb9aa",
+      "seed": 1,
+      "outcome": "fail"
+    },
+    {
+      "step": 5,
+      "fixture": "52e482249113d805a4e001abcf7d467c353e340e4dea0510921f8e675fefb9aa",
+      "seed": 2,
+      "outcome": "fail"
+    },
+    {
+      "step": 5,
+      "fixture": "52e482249113d805a4e001abcf7d467c353e340e4dea0510921f8e675fefb9aa",
+      "seed": 3,
+      "outcome": "withdrawn"
+    },
+    {
+      "step": 6,
+      "fixture": "c3f3e43a20ca5e990c670b0a4d7772d8fceb33f788610d7f478a37df4ca6c1e9",
+      "seed": 1,
+      "outcome": "pass"
+    },
+    {
+      "step": 6,
+      "fixture": "c3f3e43a20ca5e990c670b0a4d7772d8fceb33f788610d7f478a37df4ca6c1e9",
+      "seed": 2,
+      "outcome": "pass"
+    },
+    {
+      "step": 6,
+      "fixture": "c3f3e43a20ca5e990c670b0a4d7772d8fceb33f788610d7f478a37df4ca6c1e9",
+      "seed": 3,
+      "outcome": "pass"
+    },
+    {
+      "step": 7,
+      "fixture": "106f916b4512afe3bb1c6d09c577ba861adf5f967fe32779e924c25c53568bcc",
+      "seed": 1,
+      "outcome": "fail"
+    },
+    {
+      "step": 7,
+      "fixture": "42d2e4ca287a9b841109062ea2daa4411fb8d7d19fc4b90c8195ccf64dd6ec6c",
+      "seed": 1,
+      "outcome": "pass"
+    },
+    {
+      "step": 7,
+      "fixture": "6d57ead947beafcf196d1cc2fdf4b6fb4039b82a03a8aa8a490cd6e40c0776f6",
+      "seed": 1,
+      "outcome": "pass"
+    },
+    {
+      "step": 7,
+      "fixture": "6d57ead947beafcf196d1cc2fdf4b6fb4039b82a03a8aa8a490cd6e40c0776f6",
+      "seed": 2,
+      "outcome": "pass"
+    },
+    {
+      "step": 7,
+      "fixture": "6d57ead947beafcf196d1cc2fdf4b6fb4039b82a03a8aa8a490cd6e40c0776f6",
+      "seed": 3,
+      "outcome": "pass"
+    },
+    {
+      "step": 7,
+      "fixture": "a8762a433485d35e6b432cbdf3001c17d507144c6c2e71cd06da2d93a0f684f4",
+      "seed": 1,
+      "outcome": "pass"
+    },
+    {
+      "step": 7,
+      "fixture": "cfa2f4a35cc5fcd6fb71bc8fb666866eae84eaa8698ac34a61b10c21d0eec10d",
+      "seed": 1,
+      "outcome": "fail"
+    },
+    {
+      "step": 7,
+      "fixture": "d3d9654be7b1c9cb41f85103458cd6aabd58be2a83ab6823f51b5a19e4f3e6ef",
+      "seed": 1,
+      "outcome": "pass"
+    },
+    {
+      "step": 7,
+      "fixture": "dab679e8b4ff37e518ac39d3a6203786f7c56d268435dca18f178f2fedd0c431",
+      "seed": 1,
+      "outcome": "pass"
+    },
+    {
+      "step": 7,
+      "fixture": "e1b6ca83c6913f73578336f404ed749a034ae46291c59e78eab6e41f83155b74",
+      "seed": 1,
+      "outcome": "pass"
+    },
+    {
+      "step": 7,
+      "fixture": "f1d59d0a95f345339dd624e6cda8d378337e7395b00ef6aad5b735c903d26618",
+      "seed": 1,
+      "outcome": "pass"
+    }
+  ]
+}

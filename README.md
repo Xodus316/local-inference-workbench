@@ -23,7 +23,7 @@ Ollama is the default backend. The optional [Strata backend](docs/strata.md) and
 
 In the November 28–30 prototype trials, Wordfreq-4 through Wordfreq-6 each completed the workflow and passed independent checks. One Snake build passed 14 of 15 held-out browser cases, and the next stopped in planning. [Seven-trial summary](docs/development-summary-2026-11-30.md)
 
-Checkpoint replays compared models for each of the seven General coding stages. HyperInkling high passed all 22 Snake implementation cases on three draws in 5.06 minutes total. Both Commerce implementation finalists went 0/3. The December report includes CPU checks, GPU fit, per-stage results and tokens per second through Qwen4, plus the remaining Commerce tests. [Model-selection results](docs/development-summary-2026-12-03.md)
+The final Snake and Commerce checkpoint replays rank candidates for all seven General coding stages. Qwen4-opt passed 24/27 Commerce repairs and HyperQwen medium passed 21/27. No independent-test author qualified on either project. [Winners, closest runners-up and tokens per second](docs/model-selection-results-2026-12-06.md)
 
 On an RTX 3090 with Qwen4 IQ4_XS and a 200K GPU context window, Seppia v0.5.0 Seal2 reached a median of 187.7 tokens/s on high-effort coding, 9.2% above Qwen4-opt's 171.9. FP8 reached 162.6 tokens/s and finished the whole request fastest at 33.7 seconds, including roughly 196K uncached input tokens and 384 output tokens. [Per-seed results and GPU cache sizes](docs/qwen4-200k-decode-2026-12-04.md#seppia-v050-coding-rerun)
 
