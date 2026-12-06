@@ -1,0 +1,309 @@
+{
+  "seppia": "v0.5.0",
+  "clients": {
+    "opencode": "1.19.0",
+    "pi": "1.8.0"
+  },
+  "gpu": "RTX 3090",
+  "context": 200000,
+  "cache": "Seal2",
+  "cache_bytes": 616000000,
+  "parking": {
+    "host": null,
+    "disk": null
+  },
+  "effort": "high",
+  "memory_mib_sampled": {
+    "shared_mib": [
+      402.5,
+      402.5
+    ],
+    "dedicated_mib": [
+      20546.3,
+      20610.4
+    ]
+  },
+  "draws": [
+    {
+      "client": "opencode",
+      "task": "snake",
+      "seed": 2,
+      "request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11",
+      "generation_s": 76.6622892000014,
+      "edits": [
+        "README.md",
+        "web/index.html",
+        "web/snake.js",
+        "web/style.css"
+      ],
+      "requests": 7,
+      "passed": true,
+      "complete_files": true,
+      "verify_s": 37.778375900001265,
+      "passed_cases": 22,
+      "observed_cases": 22,
+      "stage_s": 114.44066510000266,
+      "uncached": 6977,
+      "generated": 9880,
+      "largest_prompt": 16031,
+      "reused": 74991
+    },
+    {
+      "client": "pi",
+      "task": "snake",
+      "seed": 2,
+      "request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11",
+      "generation_s": 36.86936250000144,
+      "edits": [
+        "README.md",
+        "web/index.html",
+        "web/style.css",
+        "web/snake.js"
+      ],
+      "requests": 6,
+      "passed": true,
+      "complete_files": true,
+      "verify_s": 27.736270099994726,
+      "passed_cases": 22,
+      "observed_cases": 22,
+      "stage_s": 64.60563259999617,
+      "uncached": 6806,
+      "generated": 7790,
+      "largest_prompt": 14188,
+      "reused": 53685
+    },
+    {
+      "client": "pi",
+      "task": "snake",
+      "seed": 1,
+      "request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11",
+      "generation_s": 20.89578469999833,
+      "edits": [
+        "README.md",
+        "web/index.html",
+        "web/style.css",
+        "web/snake.js"
+      ],
+      "requests": 5,
+      "passed": true,
+      "complete_files": true,
+      "verify_s": 27.148189700004878,
+      "passed_cases": 22,
+      "observed_cases": 22,
+      "stage_s": 48.04397440000321,
+      "uncached": 6694,
+      "generated": 4904,
+      "largest_prompt": 11026,
+      "reused": 34694
+    },
+    {
+      "client": "opencode",
+      "task": "snake",
+      "seed": 1,
+      "request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11",
+      "generation_s": 143.05557769999723,
+      "edits": [
+        "README.md",
+        "web/index.html",
+        "web/snake.js",
+        "web/style.css"
+      ],
+      "requests": 7,
+      "passed": true,
+      "complete_files": true,
+      "verify_s": 29.246621999991476,
+      "passed_cases": 22,
+      "observed_cases": 22,
+      "stage_s": 172.3021996999887,
+      "uncached": 7177,
+      "generated": 26423,
+      "largest_prompt": 33073,
+      "reused": 179769
+    },
+    {
+      "client": "opencode",
+      "task": "snake",
+      "seed": 3,
+      "request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11",
+      "generation_s": 188.6544947999937,
+      "edits": [
+        "README.md",
+        "web/index.html",
+        "web/snake.js",
+        "web/style.css"
+      ],
+      "requests": 10,
+      "passed": true,
+      "complete_files": true,
+      "verify_s": 26.036598300008336,
+      "passed_cases": 22,
+      "observed_cases": 22,
+      "stage_s": 214.69109310000204,
+      "uncached": 35727,
+      "generated": 34635,
+      "largest_prompt": 42836,
+      "reused": 287423
+    },
+    {
+      "client": "pi",
+      "task": "snake",
+      "seed": 3,
+      "request_sha256": "b9a229b8678a572c232a6eab8a5cb0bc2dd6319c9ff1f54f338c426427a30e11",
+      "generation_s": 40.887451400005375,
+      "edits": [
+        "README.md",
+        "web/index.html",
+        "web/style.css",
+        "web/snake.js"
+      ],
+      "requests": 3,
+      "passed": true,
+      "complete_files": true,
+      "verify_s": 24.641555800000788,
+      "passed_cases": 22,
+      "observed_cases": 22,
+      "stage_s": 65.52900720000616,
+      "uncached": 6682,
+      "generated": 9614,
+      "largest_prompt": 15895,
+      "reused": 29627
+    },
+    {
+      "client": "pi",
+      "task": "repair",
+      "seed": 1,
+      "request_sha256": "e927ebe542952892c7e9bf45104525b0ac5a454261159b3ff2fb1917402c119b",
+      "generation_s": 145.58939490000193,
+      "edits": [
+        "web/snake.js"
+      ],
+      "requests": 8,
+      "passed": true,
+      "complete_files": true,
+      "verify_s": 26.721069799998077,
+      "passed_cases": 22,
+      "observed_cases": 22,
+      "fixed": [
+        "test_persist.TestPersist.test_best_score_persists"
+      ],
+      "regressions": [],
+      "stage_s": 172.3104647,
+      "uncached": 34439,
+      "generated": 18816,
+      "largest_prompt": 37314,
+      "reused": 131413
+    },
+    {
+      "client": "opencode",
+      "task": "repair",
+      "seed": 1,
+      "request_sha256": "e927ebe542952892c7e9bf45104525b0ac5a454261159b3ff2fb1917402c119b",
+      "generation_s": 244.29775230000087,
+      "edits": [
+        "web/snake.js"
+      ],
+      "requests": 10,
+      "passed": true,
+      "complete_files": true,
+      "verify_s": 28.354246699993382,
+      "passed_cases": 22,
+      "observed_cases": 22,
+      "fixed": [
+        "test_persist.TestPersist.test_best_score_persists"
+      ],
+      "regressions": [],
+      "stage_s": 272.65199899999425,
+      "uncached": 40720,
+      "generated": 37546,
+      "largest_prompt": 61904,
+      "reused": 334439
+    }
+  ],
+  "repair_browser_repeats": {
+    "control": [
+      {
+        "iteration": 1,
+        "passed": 21,
+        "failures": [
+          "test_persist.TestPersist.test_reload_reset_and_best"
+        ]
+      },
+      {
+        "iteration": 2,
+        "passed": 22,
+        "failures": []
+      },
+      {
+        "iteration": 3,
+        "passed": 22,
+        "failures": []
+      }
+    ],
+    "pi": [
+      {
+        "iteration": 1,
+        "passed": 22,
+        "failures": []
+      },
+      {
+        "iteration": 2,
+        "passed": 22,
+        "failures": []
+      },
+      {
+        "iteration": 3,
+        "passed": 22,
+        "failures": []
+      }
+    ],
+    "opencode": [
+      {
+        "iteration": 1,
+        "passed": 22,
+        "failures": []
+      },
+      {
+        "iteration": 2,
+        "passed": 22,
+        "failures": []
+      },
+      {
+        "iteration": 3,
+        "passed": 22,
+        "failures": []
+      }
+    ]
+  },
+  "last_cell_check": {
+    "before": {
+      "actual": {
+        "x": 19,
+        "y": 0
+      },
+      "expected": {
+        "x": 19,
+        "y": 0
+      },
+      "passed": true
+    },
+    "pi": {
+      "actual": null,
+      "expected": {
+        "x": 19,
+        "y": 0
+      },
+      "passed": false
+    },
+    "opencode": {
+      "actual": {
+        "x": 19,
+        "y": 0
+      },
+      "expected": {
+        "x": 19,
+        "y": 0
+      },
+      "passed": true
+    }
+  }
+}
