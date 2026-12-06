@@ -25,7 +25,9 @@ In the November 28–30 prototype trials, Wordfreq-4 through Wordfreq-6 each com
 
 Checkpoint replays compared models for each of the seven General coding stages. HyperInkling high passed all 22 Snake implementation cases on three draws in 5.06 minutes total. Both Commerce implementation finalists went 0/3. The December report includes CPU checks, GPU fit, per-stage results and tokens per second through Qwen4, plus the remaining Commerce tests. [Model-selection results](docs/development-summary-2026-12-03.md)
 
-On an RTX 3090, Qwen4-opt IQ4_XS decoded at 171.9 tokens/s on high-effort coding prompts with roughly 196K input tokens. It passed all 22 frozen Snake cases on three draws. Q8_0 reached 37.4 tokens/s with off-GPU experts in RAM, and its Snake attempt ended unscored. [Qwen4 speed, GPU context and Snake results](docs/qwen4-200k-decode-2026-12-04.md)
+On an RTX 3090 with Qwen4 IQ4_XS and a 200K GPU context window, Seppia v0.5.0 Seal2 reached a median of 187.7 tokens/s on high-effort coding, 9.2% above Qwen4-opt's 171.9. FP8 reached 162.6 tokens/s and finished the whole request fastest at 33.7 seconds, including roughly 196K uncached input tokens and 384 output tokens. [Per-seed results and GPU cache sizes](docs/qwen4-200k-decode-2026-12-04.md#seppia-v050-coding-rerun)
+
+Qwen4-opt IQ4_XS passed all 22 frozen Snake cases on three draws. Q8_0 reached 37.4 tokens/s with off-GPU experts in RAM, and its Snake attempt ended unscored. [Quantization and Snake results](docs/qwen4-200k-decode-2026-12-04.md)
 
 On Seppia v0.5.0 with a 200K GPU context window, Pi and OpenCode each passed all 22 Snake cases on all three seeds, including the previously failed seed 2. Pi's median verified build took 65 seconds, compared with 172 seconds for OpenCode. Both repairs passed the browser suite. Only OpenCode's repair still placed food on the last empty board cell. [OpenCode and Pi Snake and repair results](docs/qwen4-opencode-pi-2026-12-05.md)
 

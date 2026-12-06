@@ -28,6 +28,6 @@ A separate isolated check ran each saved food-placement function on a connected,
 
 With OpenCode, Seppia v0.5.0 finished the three verified Snake builds in a median of 2m 52s. The earlier Qwen4-opt MTP profile took 7m 57s and also passed 22/22 on all three seeds. The 2.8× difference compares the complete client and engine configurations across the two studies. Seppia reused the live GPU prefix across tool calls. Qwen4-opt's tested cache settings caused it to reread the prompt on each turn. The amount of generated work and the streaming relay also differed.
 
-The latest near-full-context high-effort coding measurements remain 171.9 tokens/s for Qwen4-opt, 130.6 for the earlier Seppia Seal2 build and 145.5 for the earlier Seppia FP8 build. The v0.5.0 client comparison used shorter prompts, so its ranking at roughly 196K input tokens remains open. [Earlier engine comparison](qwen4-200k-decode-2026-12-04.md)
+A separate v0.5.0 rerun measured high-effort coding after roughly 196K uncached input tokens. Seal2 reached a two-seed median of 187.7 tokens/s, ahead of Qwen4-opt's earlier 171.9. FP8 reached 162.6 tokens/s and finished the whole request fastest. [Near-full coding results](qwen4-200k-decode-2026-12-04.md#seppia-v050-coding-rerun)
 
 [Per-run timings, token counts, repair repeats and last-cell results](../benchmarks/reports/qwen4-opencode-pi-2026-12-05.json)

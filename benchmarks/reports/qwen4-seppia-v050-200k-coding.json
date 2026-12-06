@@ -1,0 +1,109 @@
+{
+  "model": "Qwen4-35B-A3B UD-IQ4_XS",
+  "gpu": "RTX 3090 24 GiB",
+  "window": 200000,
+  "reasoning_effort": "high",
+  "output_token_cap": 384,
+  "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20
+  },
+  "seppia_version": "seppia v0.5.0",
+  "seppia_platform": "Windows native",
+  "seppia_drafter": "DFlash2",
+  "baseline": {
+    "configuration": "Qwen4-opt MTP INT8",
+    "source": "qwen4-opt-snake-2026-12-04.json",
+    "samples": [
+      {
+        "seed": 11,
+        "input_tokens": 195877,
+        "output_tokens": 384,
+        "reused_tokens": 0,
+        "decode_tok_s": 173.5,
+        "wall_s": 122.7426542000012
+      },
+      {
+        "seed": 47,
+        "input_tokens": 195915,
+        "output_tokens": 384,
+        "reused_tokens": 0,
+        "decode_tok_s": 170.3,
+        "wall_s": 119.87199769999825
+      }
+    ],
+    "median_decode_tok_s": 171.9,
+    "median_wall_s": 121.30732594999972
+  },
+  "seppia_trials": [
+    {
+      "kv_format": "seal2",
+      "gpu_kv_bytes": 616000000,
+      "kv_host_parking": false,
+      "kv_disk_parking": false,
+      "receipt_sha256": "9495477bc9b2575f58d9aafbcdc23b0ced9daf36a56f9ba6d80a20dc253eb5b3",
+      "samples": [
+        {
+          "seed": 11,
+          "prompt_sha256": "4114b86c060b7123c5a70850723cdcb009396645b9c44d5f12b3119f282fd8ec",
+          "input_tokens": 195876,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "prefill_s": 35.924698,
+          "decode_s": 1.8329995,
+          "decode_tok_s": 208.9471382834529,
+          "wall_s": 37.79132700001355
+        },
+        {
+          "seed": 47,
+          "prompt_sha256": "df669c2bfa003d8e96d94d78a2890f391e7f5412ab1cf92d2095519943b6c053",
+          "input_tokens": 195914,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "prefill_s": 36.2098497,
+          "decode_s": 2.2997284,
+          "decode_tok_s": 166.54140549814494,
+          "wall_s": 38.52693769999314
+        }
+      ],
+      "median_decode_tok_s": 187.74427189079893,
+      "decode_change_vs_baseline_pct": 9.217144788132003,
+      "median_wall_s": 38.15913235000335
+    },
+    {
+      "kv_format": "fp8",
+      "gpu_kv_bytes": 2048000000,
+      "kv_host_parking": false,
+      "kv_disk_parking": false,
+      "receipt_sha256": "09010b9310bd5abc9cee8cc2c36406fa90247a1d5b062454a21d5f51185f2652",
+      "samples": [
+        {
+          "seed": 11,
+          "prompt_sha256": "4114b86c060b7123c5a70850723cdcb009396645b9c44d5f12b3119f282fd8ec",
+          "input_tokens": 195876,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "prefill_s": 31.2045274,
+          "decode_s": 2.3249093,
+          "decode_tok_s": 164.7376093338351,
+          "wall_s": 33.55745259998366
+        },
+        {
+          "seed": 47,
+          "prompt_sha256": "df669c2bfa003d8e96d94d78a2890f391e7f5412ab1cf92d2095519943b6c053",
+          "input_tokens": 195914,
+          "output_tokens": 384,
+          "reused_tokens": 0,
+          "prefill_s": 31.5131165,
+          "decode_s": 2.388078,
+          "decode_tok_s": 160.3800210880884,
+          "wall_s": 33.91998659999808
+        }
+      ],
+      "median_decode_tok_s": 162.55881521096177,
+      "decode_change_vs_baseline_pct": -5.434080738242142,
+      "median_wall_s": 33.73871959999087
+    }
+  ]
+}
