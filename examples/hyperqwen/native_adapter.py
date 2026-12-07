@@ -73,7 +73,7 @@ def generation_policy(stage, role, tool_policy=None):
         valid = (tool_policy == REVIEW_POLICY and
                  re.fullmatch(r'build_code_review_\d+_chunk_[1-9]\d*(?:_citation_retry)?', stage))
     elif role == 'planner':
-        valid = tool_policy is None and stage in {'build_plan', 'build_plan_retry'}
+        valid = tool_policy is None and stage in {'build_plan', 'build_plan_retry', 'build_plan_doc_queries'}
         thinking = 8192 if stage == 'build_plan' else 4096
     elif tool_policy == DIAGNOSIS_POLICY:
         valid = role == 'test_author' and DIAGNOSIS_STAGE.fullmatch(stage)
@@ -281,7 +281,8 @@ def decision_rows(rows, *, finish='stop'):
 
 class Worker(HyperQwenWholeProjectWorker):
     def __init__(self, executable, bridge, backend_identity, *, role, context=CONTEXT,
-                 thinking='xhigh', source_bytes, test_bytes):
+                 thinking='xhigh', source_bytes, test_bytes, planner_documentation=False):
+        self.planner_documentation = planner_documentation and role == 'planner'
         self.bridge, self._backend_identity = bridge, _validated_pin(backend_identity)
         if role not in (*ROLES, 'reviewer') or thinking != 'xhigh' or context != CONTEXT or not isinstance(bridge, Bridge):
             raise ValueError('Require an explicit isolated xhigh Qwen role')
@@ -297,6 +298,9 @@ class Worker(HyperQwenWholeProjectWorker):
 
     def identity(self):
         value = super().identity()
+        if self.planner_documentation:
+            from orchestrator.planner_documentation import POLICY as documentation_policy
+            value['documentation_lookup'] = documentation_policy
         value.update(endpoint='owned-authenticated-loopback-per-run', e2e_policy=POLICY,
                      session_isolation=ISOLATION, adapter_sha256=sha(__file__),
                      sampling=deepcopy(SAMPLING),
@@ -329,7 +333,7 @@ class Worker(HyperQwenWholeProjectWorker):
             removed = []
             if original_schema is not None:
                 arguments['schema'], removed = transport_schema(original_schema)
-        if self.role == 'planner' and arguments.get('tool_policy') != INLINE_RECOVERY_POLICY:
+        if self.role == 'planner' and stage in {'build_plan', 'build_plan_retry'}:
             arguments['system'] = PLANNER_SYSTEM + '\n\n' + arguments['system']
             arguments['prompt'] = PLANNER_PROMPT + '\n\n' + arguments['prompt']
         with self.bridge.role_profile(stage, self.role, arguments.get('tool_policy')) as session:
@@ -555,14 +559,14 @@ class ReviewerProvider:
             raise
 
 
-def profile(backend_pin, opencode_executable, *, source_bytes):
+def profile(backend_pin, opencode_executable, *, source_bytes, planner_documentation=False):
     """Pure prepared identities: ephemeral endpoints/credentials are not approval inputs."""
     pin = _validated_pin(backend_pin)
     bridge = Bridge('http://127.0.0.1:18021',secrets.token_urlsafe(32),model=MODEL,context=CONTEXT,
                        directory=Path('__not_executed__'),backend_identity=pin)
     bridge.endpoint = 'http://127.0.0.1:1'
     workers = {role:Worker(opencode_executable,bridge,pin,role=role,
-                 source_bytes=source_bytes,
+                 source_bytes=source_bytes, planner_documentation=planner_documentation,
                  test_bytes=WHOLE_PROJECT_TEST_BYTES
                  ).identity() for role in ROLES}
     generation = {role:{'context':CONTEXT,'think':'xhigh','output_tokens':WHOLE_PROJECT_COMPLETION_TOKENS,**SAMPLING}

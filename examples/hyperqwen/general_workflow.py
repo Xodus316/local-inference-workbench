@@ -17,6 +17,7 @@ from orchestrator.config import Config
 from orchestrator.runtime import Runtime
 from orchestrator.store import Store,digest
 from orchestrator.general_coding import validate
+from orchestrator.planner_documentation import POLICY as DOCUMENTATION_POLICY
 from orchestrator.whole_project_setup import validate_fresh_run
 from orchestrator.repository import file_at
 import native_adapter as native
@@ -99,7 +100,8 @@ def install(runtime,bindings,*,backend=None,pin=None,executable=None):
     limits=runtime.config.build.general_coding
     if limits is None:raise ValueError('Enable build.general_coding explicitly')
     runtime.whole_project_workers={role:(IdentityOnly(value) if backend is None else native.Worker(
-        executable,backend.bridge,pin,role=role,source_bytes=limits.source_bytes,test_bytes=limits.test_bytes))
+        executable,backend.bridge,pin,role=role,source_bytes=limits.source_bytes,test_bytes=limits.test_bytes,
+        planner_documentation=value.get('documentation_lookup') == DOCUMENTATION_POLICY))
         for role,value in bindings['whole_project_workers'].items()}
     runtime.whole_project_prompt_tokenizers={role:(IdentityOnly(value) if backend is None else native.PromptTokenizer(pin,role=role))
         for role,value in bindings['whole_project_prompt_tokenizers'].items()}
@@ -113,7 +115,8 @@ def prepare(data,config_path,request_path,pin_path,executable,*,from_data=None,s
     config_path,request_path,pin_path,executable=paths
     config=Config.model_validate(load(config_path));pin=load(pin_path)
     if config.build.general_coding is None:raise ValueError('Enable build.general_coding explicitly')
-    bindings=native.profile(pin,executable,source_bytes=config.build.general_coding.source_bytes)
+    bindings=native.profile(pin,executable,source_bytes=config.build.general_coding.source_bytes,
+                            planner_documentation=True)
     validate_opencode_routes(bindings)
     continuation=None;consumed=[]
     with closing(GeneralRuntime(data/'state',config,provider=IdentityOnly(bindings['backend']))) as runtime:

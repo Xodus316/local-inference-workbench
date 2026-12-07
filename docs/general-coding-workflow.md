@@ -80,6 +80,14 @@ project. Trusted reference source remains outside model prompts and delivery.
 
 ## Reusable pinned OpenCode runner
 
+The General runner lets its planner consult current public documentation before
+drafting a plan. HyperQwen can skip lookup or request up to two Exa searches for
+public libraries, versions or APIs. Workbench sends only the selected queries
+and supplies the planner with source URLs, retrieval times and excerpts. The
+planner can flag uncertainty when a lookup fails. Plan corrections reuse the
+same evidence. Search requests and responses are journaled in the private run
+directory so resuming a settled lookup does not repeat it.
+
 Use the same commands for either project's configuration. The request file is a
 JSON object containing `mode: "build"` and the prompt. Configuration, deployment
 pin, OpenCode executable and verifier must already be provisioned locally.

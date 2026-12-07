@@ -1248,8 +1248,16 @@ class WholeProjectBuildRun(ProjectBuildRun):
 
     def _author_plan(self):
         inputs = {"max_utf8_source_bytes": self.source_bytes}
+        brief = PLAN_BRIEF
+        from . import planner_documentation
+        planner = self.bundle.get("whole_project_workers", {}).get("planner", {})
+        if planner.get("documentation_lookup") == planner_documentation.POLICY:
+            report = planner_documentation.lookup(self)
+            self.evidence["planner_documentation"] = report
+            inputs["planner_documentation"] = report
+            brief += planner_documentation.USE_DOCS
         try:
-            value = self.ask("build_plan", "planner", WholeProjectPlan, PLAN_BRIEF, **inputs)
+            value = self.ask("build_plan", "planner", WholeProjectPlan, brief, **inputs)
         except OpenCodeOutputLimitError:
             raw = self._settled_plan_response() if self.scoped_repairs and "planner" in self.workers else None
             if (raw is None or raw.get("finish_reason") != "length" or "worker_error" not in raw
@@ -1279,7 +1287,7 @@ class WholeProjectBuildRun(ProjectBuildRun):
                 instruction = " Correct the supplied rejected_plan using previous_plan_validation."
         corrected = self.ask(
             "build_plan_retry", "planner", WholeProjectPlan,
-            PLAN_BRIEF + instruction + " Return the complete plan. This is the only plan correction attempt.", **inputs,
+            brief + instruction + " Return the complete plan. This is the only plan correction attempt.", **inputs,
         )
         return self.validate_generated(corrected, self._validated_plan)
 

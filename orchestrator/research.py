@@ -71,12 +71,12 @@ class WebResearch:
         store.save_artifact(run_id, stage, "raw", receipt)
         return receipt
 
-    def search(self, queries, store, run_id, guard=None):
+    def search(self, queries, store, run_id, guard=None, *, stage_prefix="web_search"):
         sources, errors = [], []
         for index, query in enumerate(queries):
             if guard:
                 guard()
-            receipt = self._receipt(store, run_id, f"web_search_{index + 1}", query)
+            receipt = self._receipt(store, run_id, f"{stage_prefix}_{index + 1}", query)
             if receipt.get("error"):
                 errors.append(receipt["error"])
                 continue

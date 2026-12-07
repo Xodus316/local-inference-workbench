@@ -45,7 +45,8 @@ def digest(value):
 
 
 STAGES = {"primary", "secondary", "synthesis", "deep", "decider", "plan", "patch", "review",
-          "research_queries", "research", "web_search_1", "web_search_2"}
+          "research_queries", "research", "web_search_1", "web_search_2",
+          "build_plan_doc_queries", "planner_documentation", "planner_doc_search_1", "planner_doc_search_2"}
 
 STAGES.update({"build_plan", "build_plan_retry", "build_tests", "implement", "implement_inventory_retry",
                "build_frozen", "build_strength"})

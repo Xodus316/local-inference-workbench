@@ -15,6 +15,26 @@ import test_general_coding as core
 
 
 class GeneralRunnerTests(unittest.TestCase):
+    def test_only_general_planner_gets_exa_in_preview_and_live_bindings(self):
+        from types import SimpleNamespace
+        from test_native_adapter import executable, pin
+        from orchestrator.whole_project_limits import DEFAULT_SOURCE_BYTES
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            exe = executable(root)
+            deployment = pin()
+            limits = SimpleNamespace(source_bytes=DEFAULT_SOURCE_BYTES, test_bytes=runner.native.WHOLE_PROJECT_TEST_BYTES)
+            runtime = SimpleNamespace(config=SimpleNamespace(build=SimpleNamespace(general_coding=limits)))
+            backend = runner.native.Backend(root / 'unused', deployment)
+            for enabled in (False, True):
+                profile = runner.native.profile(deployment, exe, source_bytes=limits.source_bytes,
+                                                planner_documentation=enabled)
+                runner.install(runtime, profile, backend=backend, pin=deployment, executable=exe)
+                identities = {role: worker.identity() for role, worker in runtime.whole_project_workers.items()}
+                self.assertEqual(identities, profile['whole_project_workers'])
+                self.assertEqual([role for role, row in identities.items() if row.get('documentation_lookup')],
+                                 ['planner'] if enabled else [])
+
     def test_checkpoint_preparation_refuses_changed_source_runtime_before_executing_its_audit(self):
         with tempfile.TemporaryDirectory() as directory:
             data=Path(directory)/'saved';root=Path(directory)/'frozen'
@@ -39,10 +59,11 @@ class GeneralRunnerTests(unittest.TestCase):
                 runner.save(root/name,value)
             (root/'opencode.exe').write_bytes(b'CPU fixture, never execute')
             def factory(path,settings,provider):return runner.Runtime(path,settings,provider,executor)
-            with patch.object(runner.native,'profile',return_value=bindings),patch.object(runner,'validate_opencode_routes'),\
+            with patch.object(runner.native,'profile',return_value=bindings) as profile,patch.object(runner,'validate_opencode_routes'),\
                     patch.object(runner,'GeneralRuntime',side_effect=factory),patch.object(runner.native,'Backend') as backend,\
                     redirect_stdout(io.StringIO()):
                 result=runner.prepare(root/'run',root/'config.json',root/'request.json',root/'pin.json',root/'opencode.exe')
+                self.assertTrue(profile.call_args.kwargs['planner_documentation'])
                 self.assertEqual(result['model_calls'],0);backend.assert_not_called()
                 manifest,bundle=runner.validate_launch(root/'run',result['manifest_sha256'])
                 self.assertIn('general_coding_workflow',bundle)
