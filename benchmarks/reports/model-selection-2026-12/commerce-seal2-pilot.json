@@ -1,0 +1,198 @@
+{
+  "baseline_runtime": "93fa91554c615f09f1700b64375ffd01e5158899",
+  "schedule_sha256": "18576b7628f6b815e0f5dae9a50c1845acd802b3a05b0085540672f5640b6f87",
+  "planned": 6,
+  "completed": 6,
+  "candidate": "Qwen4-35B-A3B UD-IQ4_XS, Seppia v0.5.0 DFlash2 Seal2, high, 200000 context",
+  "rate_definition": "Verified generated tokens, including reasoning, divided by native request seconds including prefill.",
+  "draws": [
+    {
+      "step": 3,
+      "source_index": 1,
+      "seed": 1,
+      "checkpoint_sha256": "ea74b3447263c1c531df71e1eb96393b4ce05cca583a500f5af011064248f8d1",
+      "comparison_sha256": "23a40e78361b7cf4528b766c4a828d2dcb4a582b508c3b3223f36e1a8ad79c36",
+      "verdict": "fail",
+      "output_tokens_s": 195.65,
+      "tokens": 94161,
+      "native_seconds": 481.284,
+      "attempt_score_sha256": "4e15bf5f312cc51422220f96958b16991c81c47ad227d319fd3a9dc1b89922df",
+      "matched_baselines": [
+        {
+          "arm": "hyperinkling-high",
+          "verdict": "fail",
+          "tokens": 162443,
+          "native_seconds": 809.857,
+          "output_tokens_s": 200.58,
+          "packet_sha256": "f9b02669f148955ff4f48cdc7063bfb833008650905ab6e456f37d762e2b8d66"
+        },
+        {
+          "arm": "hyperqwen-medium",
+          "verdict": "fail",
+          "tokens": 174377,
+          "native_seconds": 1886.537,
+          "output_tokens_s": 92.43,
+          "packet_sha256": "64df106365305a3dffdf32bfd3816fef845d8bd7a6f6abf7ef7e57cc9f698aaf"
+        },
+        {
+          "arm": "qwen4-opt",
+          "verdict": "fail",
+          "tokens": 186634,
+          "native_seconds": 5848.909,
+          "output_tokens_s": 31.91,
+          "packet_sha256": "b05000ff25aafa6f7b651d66314538b081e6f68c2c5634e9b8cc6ce56714271b"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "source_index": 3,
+      "seed": 1,
+      "checkpoint_sha256": "c8336934221122d04abaed77c9c1454326ea32b58f9b13cb297f2d9e572a7541",
+      "comparison_sha256": "553b6bae3c981a6c8b8cf4c7a8050028ee01539a55f5859d53130cfbfc3173e9",
+      "verdict": "pass",
+      "output_tokens_s": 187.8,
+      "tokens": 48349,
+      "native_seconds": 257.454,
+      "attempt_score_sha256": "aeddc8a8992e88aced561fde9a28fc528e7a39be2065021de38fc24b1c2ad1c9",
+      "matched_baselines": [
+        {
+          "arm": "hyperqwen-medium",
+          "verdict": "fail",
+          "tokens": 43240,
+          "native_seconds": 510.207,
+          "output_tokens_s": 84.75,
+          "packet_sha256": "5f14f3e3432b1a12e5e7084e27e61020f435674f3d552deb66afcec23f0629fe"
+        },
+        {
+          "arm": "qwen4-opt",
+          "verdict": "pass",
+          "tokens": 56688,
+          "native_seconds": 1013.739,
+          "output_tokens_s": 55.92,
+          "packet_sha256": "ae4fd4f718045fe82deec64c583ecf5b56492dda0a041fd78c6c11f22a453f52"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "source_index": 20,
+      "seed": 1,
+      "checkpoint_sha256": "0572f1bc7beac8890259a0b5db96c71e834537a97a3ced659d351c6ccd80fc5d",
+      "comparison_sha256": "48eea663c2a592569bb4e329ec25b6f22597ec3ac4c1d0687264f381f3b99bef",
+      "verdict": "pass",
+      "output_tokens_s": 193.67,
+      "tokens": 102295,
+      "native_seconds": 528.203,
+      "attempt_score_sha256": "a4b511c6cd7af12ae57acd6b88a57f9573b15b219d6c47209319f666027cd9be",
+      "matched_baselines": [
+        {
+          "arm": "hyperqwen-medium",
+          "verdict": "fail",
+          "tokens": 17461,
+          "native_seconds": 185.188,
+          "output_tokens_s": 94.29,
+          "packet_sha256": "f4d1274db68cc3900a503b740ddb6da1a90aaca00784ff05f1f5bc3fe5776b41"
+        },
+        {
+          "arm": "qwen4-opt",
+          "verdict": "fail",
+          "tokens": 97632,
+          "native_seconds": 1313.427,
+          "output_tokens_s": 74.33,
+          "packet_sha256": "b8653ece82b91ef3bc2ab1cd28ee87ab5ef1013daee32c527a95c8db9cb31e72"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "source_index": 24,
+      "seed": 1,
+      "checkpoint_sha256": "dba43b494566bafa4782e4124577dd3e8492791c79955bd4d1bc85bb36e25cc8",
+      "comparison_sha256": "2747ec90a804eb2df003d254966876596f3ec8b552961d10e6346434bf3fc250",
+      "verdict": "pass",
+      "output_tokens_s": 170.58,
+      "tokens": 37432,
+      "native_seconds": 219.443,
+      "attempt_score_sha256": "d5131744e7666c545c375a4573c5a5b1bfc5d4c4b3d3131f4af29e14e85a2e91",
+      "matched_baselines": [
+        {
+          "arm": "hyperqwen-medium",
+          "verdict": "pass",
+          "tokens": 17959,
+          "native_seconds": 232.247,
+          "output_tokens_s": 77.33,
+          "packet_sha256": "323541e9839ae7ea26d2913bc3c3325c46f98505c2674d66120eec0179c8af7c"
+        },
+        {
+          "arm": "qwen4-opt",
+          "verdict": "pass",
+          "tokens": 80464,
+          "native_seconds": 813.094,
+          "output_tokens_s": 98.96,
+          "packet_sha256": "f0d24254b4075f882db0141a9d02ce6c65cb8014a43425cf5fb72acf3ac346b2"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "source_index": 54,
+      "seed": 1,
+      "checkpoint_sha256": "152545810b6f4b282b9c365dcd92962af41bf4b0f2889aecb0f1f30ea09c0af1",
+      "comparison_sha256": "1a1006295ef43f26d95a4bf78fa0e51a95ede9788fd5771d1735f3c9b88bf3da",
+      "verdict": "pass",
+      "output_tokens_s": 160.11,
+      "tokens": 27100,
+      "native_seconds": 169.26,
+      "attempt_score_sha256": "6b26a94db21fdfa0593d3be255435c8283bf399a67585daef3c1214bf52833b8",
+      "matched_baselines": [
+        {
+          "arm": "hyperqwen-medium",
+          "verdict": "fail",
+          "tokens": 16338,
+          "native_seconds": 193.575,
+          "output_tokens_s": 84.4,
+          "packet_sha256": "a1fccf6ed1a948a9b1ed56f3396f48980d59299e64416bad8881433677e8a365"
+        },
+        {
+          "arm": "qwen4-opt",
+          "verdict": "pass",
+          "tokens": 22410,
+          "native_seconds": 502.081,
+          "output_tokens_s": 44.63,
+          "packet_sha256": "f3a65261cb9afb481e6af041c6c82cdb261acb14e641a8bfd0994e3c11e6aabd"
+        }
+      ]
+    },
+    {
+      "step": 6,
+      "source_index": 77,
+      "seed": 1,
+      "checkpoint_sha256": "cf79ed3aa66dc7c2a282443d066a82dafd6f38cdf18f9245fc2d5c502c528cb9",
+      "comparison_sha256": "0c428ba6c2ea9b6851ea40bfefeafbec6a2ec79d6608a3fbf0889ce4e359d908",
+      "verdict": "pass",
+      "output_tokens_s": 126.04,
+      "tokens": 2115,
+      "native_seconds": 16.781,
+      "attempt_score_sha256": "b7648ef09996d5804b34818b8dedac258eeba024d63e9db0a69943f261252000",
+      "matched_baselines": [
+        {
+          "arm": "hyperqwen-medium",
+          "verdict": "pass",
+          "tokens": 7229,
+          "native_seconds": 89.839,
+          "output_tokens_s": 80.47,
+          "packet_sha256": "3b39a9e62704b024592f2989a38e208979a33e16bdb1063dd0435d41dc67d40f"
+        },
+        {
+          "arm": "qwen4-opt",
+          "verdict": "pass",
+          "tokens": 5746,
+          "native_seconds": 128.65,
+          "output_tokens_s": 44.66,
+          "packet_sha256": "6b3646f2c6b2ab049a2b5b261c7332c39ef5faeea138b63c537b82c341f24ab2"
+        }
+      ]
+    }
+  ]
+}

@@ -21,6 +21,8 @@ Ollama is the default backend. The optional [Strata backend](docs/strata.md) and
 
 ## Latest end-to-end result
 
+The December 6 General coding test summary covers the Snake screening, Commerce finalists, Qwen4 engine and client trials, and the follow-up Seal2 pilot. Seal2 fixed all five matched Commerce repairs at 182.42 output tokens/s. Qwen4-opt fixed four at 69.73 and HyperQwen fixed two at 84.41. [Cumulative test summary and selected workflow](docs/general-coding-test-summary-2026-12-06.md)
+
 In the November 28–30 prototype trials, Wordfreq-4 through Wordfreq-6 each completed the workflow and passed independent checks. One Snake build passed 14 of 15 held-out browser cases, and the next stopped in planning. [Seven-trial summary](docs/development-summary-2026-11-30.md)
 
 The final Snake and Commerce checkpoint replays rank candidates for all seven General coding stages. Qwen4-opt passed 24/27 Commerce repairs and HyperQwen medium passed 21/27. No independent-test author qualified on either project. [Winners, closest runners-up and tokens per second](docs/model-selection-results-2026-12-06.md)
