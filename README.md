@@ -41,6 +41,8 @@ General coding now runs Agentic Build. It checkpoints implementation and indepen
 
 All six December 7 benchmark runs passed the held-out checks. The updated workflow finished the refactor 36% faster and took 13% longer across all three tasks. Starship passed its automated checks and placed fourth in the operator's gameplay ranking. [Benchmark, checkpoint replay and playtest results](docs/agentic-build-results-2026-12-07.md)
 
+In a separate three-model Starship duel trial, the operator ranked Seal2 first for graphics, followed by HyperInkling and HyperQwen. HyperInkling delivered the most playable first pass and remains the General coding implementer. [Before-and-after screenshots, repair findings and timings](docs/starship-duel-graphics-2026-12-07.md)
+
 See [model choices by role](#model-choices-by-role) for the lineup and benchmark scores.
 
 | Mode | What happens |
