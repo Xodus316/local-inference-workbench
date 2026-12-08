@@ -51,9 +51,10 @@ def main(argv=None):
     if hashlib.sha256(raw).hexdigest() != args.manifest_sha256:
         parser.error("Supply the SHA-256 printed at preparation for this manifest")
     intent = json.loads(raw)
-    config = profiles.load(directory / "config.json")
-    if intent["config"] != config.model_dump(mode="json"):
+    saved_config = json.loads((directory / "config.json").read_text(encoding="utf-8-sig"))
+    if intent["config"] != saved_config:
         parser.error("Configuration changed after preparation")
+    config = profiles.Config.model_validate(saved_config)
     run = Run(directory, config)
     if intent["prompt"] != run.state["prompt"]:
         parser.error("Prompt changed after preparation")

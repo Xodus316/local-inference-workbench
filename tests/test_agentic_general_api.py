@@ -14,6 +14,25 @@ from test_agentic_build import base_scripts, config
 
 
 class AgenticGeneralApiTests(unittest.TestCase):
+    def test_cli_validates_pre_graphics_manifest_and_rejects_an_added_role(self):
+        import hashlib
+        from agentic_build.general_cli import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = config().model_dump(mode="json")
+            old["roles"].pop("game_artist")
+            manifest = json.dumps({"config": old, "prompt": "Build a calculator"}).encode()
+            (root / "agentic-manifest.json").write_bytes(manifest)
+            (root / "config.json").write_text(json.dumps(old))
+            (root / "state.json").write_text(json.dumps({"prompt": "Build a calculator", "run_id": "old"}))
+            args = ["validate", "--data", str(root), "--manifest-sha256", hashlib.sha256(manifest).hexdigest()]
+            self.assertEqual(main(args), 0)
+            old["roles"]["game_artist"] = "m"
+            (root / "config.json").write_text(json.dumps(old))
+            with self.assertRaises(SystemExit):
+                main(args)
+
     def test_prepare_approve_pause_for_plan_resume_and_deliver(self):
         agent = ScriptedAgent(base_scripts())
 

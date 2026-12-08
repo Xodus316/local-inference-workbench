@@ -125,7 +125,15 @@ Check that:
 {_commands(config)}{_env(config)}
 
 Use only these issue severities: `blocker` if building or testing the plan would go wrong without a fix, and `minor` for all other issues. For software people interact with, check that SPEC.md states the resulting state after every user action (for example start, pause, resume, restart and errors); an action whose outcome could be read two ways is a blocker. Before raising a blocker, check that SPEC.md does not already cover it. A belief about what a tool, library or browser API can or cannot do, which you have not verified, is `minor`. Set `approved` to true when there are no blockers. Do not edit any file.{revision}
+Set `is_game` to true when the deliverable is a playable game with a visual interface, including changes to such a game. Game-related websites, tools, libraries and nonvisual programs should use false.
 {_output("plan_check.json")}"""
+
+
+def game_visuals(config) -> str:
+    return f"""Refine the graphics and user interface of the working game in this checkout. Read SPEC.md and inspect the implementation first.
+Play through the normal entry point using available preview tools. Inspect the default play scale and a busy gameplay moment. Make concrete improvements to the most important visual weaknesses: recognizable silhouettes, readable action, visual hierarchy, contrast, and controls and status displays that fit the viewport. Use any supplied visual references and preserve the requested style.
+Keep the controls, rules, balance, public interfaces and test expectations intact. Edit the game and its assets directly. Check the revised game in its normal play flow using the available tools and run the developer checks. Summarize the changes and the checks you actually performed.
+{_commands(config)}{_env(config)}"""
 
 
 def implement(config, feedback: str | None) -> str:

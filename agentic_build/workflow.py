@@ -31,7 +31,7 @@ from .models import GpuArbiter, ensure_network, make_servers
 from .runner import JUNIT, CommandResult, make as make_runner
 from .workspace import Workspace, matches
 
-STEPS = ("plan", "plan_check", "implement", "tester", "acceptance", "diagnose", "repair", "arbitrate", "review", "fix",
+STEPS = ("plan", "plan_check", "implement", "game_visuals", "tester", "acceptance", "diagnose", "repair", "arbitrate", "review", "fix",
          "final", "stop")
 TOOLS = Path(__file__).resolve().parent / "tools"
 MAX_DIFF = 200_000
@@ -88,6 +88,8 @@ class Run:
         if servers is None:
             names = {getattr(config.roles, r) for r in ("planner", "plan_checker", "implementer", "tester",
                                                         "repairer", "reviewer", "arbiter")}
+            if config.roles.game_artist:
+                names.add(config.roles.game_artist)
             servers = make_servers(config.models, names, run_id)
         self.arbiter = GpuArbiter(servers, self.event)
 
@@ -238,6 +240,10 @@ class Run:
         if kind == "tester":
             return ({"*": "deny", f"{acceptance}/**": "allow", **out},
                     lambda p: matches(p, acceptance))
+        if kind == "game_visuals":
+            protected = ("tests", acceptance, ".agentic", ".git")
+            return ({"*": "allow", **{p + "/**": "deny" for p in protected}, "SPEC.md": "deny"},
+                    lambda p: p != "SPEC.md" and not any(matches(p, root) for root in protected))
         if kind == "builder":
             return ({"*": "allow", ".git/**": "deny", ".agentic/**": "deny", f"{acceptance}/**": "deny", **out},
                     lambda p: not matches(p, acceptance) and p != "SPEC.md")
@@ -269,7 +275,7 @@ class Run:
             state["session_seq"] += 1
         edit, _ = self.edit_scope(scope)
         timeout = self.config.limits.session_timeout_seconds
-        if role in ("implementer", "repairer") and self.config.limits.builder_session_seconds:
+        if role in ("implementer", "repairer", "game_artist") and self.config.limits.builder_session_seconds:
             timeout = min(timeout, self.config.limits.builder_session_seconds)
         if limit is not None:
             timeout = min(timeout, max(1, int(limit)))
@@ -522,7 +528,7 @@ class Run:
                 self.stop(f"The plan still had {len(blockers)} blocker(s) after {self.config.limits.plan_revisions} revisions")
             state.update(plan_issues=blockers, next="plan")
             return
-        state.update(plan_issues=[], scaffold=state["head"],
+        state.update(plan_issues=[], is_game=check.is_game, scaffold=state["head"],
                      minor_findings=[{"stage": "plan", **i.model_dump()} for i in check.issues])
         if self.config.approve_plan and not state["plan_approved"]:
             state.update(status="awaiting_approval", resume_at="implement", next="end")
@@ -551,18 +557,50 @@ class Run:
             feedback = (f"Your previous session reached its time limit before the gates passed. The files it wrote "
                         f"are kept; continue from them.\n{feedback}")
         self.commit(state, f"Implementation attempt {state['counters']['implement']}" + ("" if ok else " (gates failing)"))
+        next_step = "tester" if not state["acceptance_hash"] else "acceptance"
+        if state.get("is_game") and self.config.roles.game_artist:
+            next_step = "game_visuals"
         if ok:
-            state.update(implement_feedback=None, next="tester" if not state["acceptance_hash"] else "acceptance")
+            state.update(implement_feedback=None, next=next_step)
         elif state["counters"]["implement"] < self.config.limits.implement_attempts:
             state.update(implement_feedback=feedback, next="implement")
         elif self.last_gate_failure == "developer tests":
             # The build works and only the implementer's own tests fail. Those tests can be wrong themselves, so
             # the independent tests decide; the failures go to repair with them, and the final gate still needs them.
             self.event("developer_tests_deferred", {"attempts": state["counters"]["implement"]})
-            state.update(implement_feedback=None, next="tester" if not state["acceptance_hash"] else "acceptance")
+            state.update(implement_feedback=None, next=next_step)
         else:
             self.stop(f"The implementation did not pass its own gates after {state['counters']['implement']} attempts: "
                       + feedback[:500])
+
+    def step_game_visuals(self, state):
+        pending = state.get("visuals_awaiting_gates")
+        if pending is None:
+            base = state["head"]
+            result = self.session(state, "game_artist", "Improve game graphics and UI",
+                                  prompts.game_visuals(self.config), "game_visuals", bash=True)
+            candidate = base
+            if self.workspace.changed_paths(base):
+                candidate = self.commit(state, "Checkpoint game graphics and UI changes")
+            pending = {"base": base, "candidate": candidate, "session": result.reason}
+            state["visuals_awaiting_gates"] = pending
+            self.save()
+        if pending["candidate"] != state["head"]:
+            raise ValueError("Game graphics checkpoint does not match the workspace revision")
+        status = "no changes"
+        if pending["candidate"] != pending["base"]:
+            ok, feedback = self.own_gates()
+            if ok:
+                status = "passed host checks"
+            else:
+                self.workspace.restore(self.workspace.changed_paths(pending["base"]), pending["base"])
+                self.commit(state, "Restore implementation after failed game graphics checks")
+                self.event("game_visuals_gate_failed", {"feedback": feedback})
+                status = "restored implementation after failed host checks"
+        state["game_visuals"] = {**pending, "status": status, "model": self.config.roles.game_artist}
+        self.event("game_visuals_result", state["game_visuals"])
+        del state["visuals_awaiting_gates"]
+        state["next"] = "acceptance" if state["acceptance_hash"] else "tester"
 
     def step_tester(self, state):
         if state["tester_mode"] == "fix":
@@ -895,6 +933,8 @@ class Run:
                   "minor_findings": state["minor_findings"], "scope_violations": state["scope_violations"],
                   "disputes": state["disputes"], "upheld_tests": state["upheld"],
                   "elapsed_seconds": state["elapsed_seconds"], "final_commit": self.workspace.head()}
+        if "game_visuals" in state:
+            report["game_visuals"] = state["game_visuals"]
         state["report"] = report
         (self.dir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         (self.dir / "report.md").write_text(render(report), encoding="utf-8")
@@ -908,6 +948,9 @@ def render(report: dict) -> str:
     lines += [f"- Elapsed: {report['elapsed_seconds'] / 60:.1f} min",
               f"- Rounds: " + ", ".join(f"{k} {v}" for k, v in report["counters"].items()),
               f"- Final commit: `{report['final_commit']}`"]
+    if "game_visuals" in report:
+        visual = report["game_visuals"]
+        lines.append(f"- Game graphics and UI ({visual['model']}): {visual['status']}")
     if report["acceptance_history"]:
         lines.append("- Failing acceptance tests by round: " + " -> ".join(str(h["failing"]) for h in report["acceptance_history"]))
     if report["gates"]:

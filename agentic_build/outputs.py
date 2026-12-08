@@ -30,6 +30,7 @@ class PlanIssue(Loose):
 
 class PlanCheck(Loose):
     approved: bool
+    is_game: bool = False
     issues: list[PlanIssue] = []
 
 
@@ -77,7 +78,7 @@ SCHEMAS = {"plan_check.json": PlanCheck, "done.json": Done, "review.json": Revie
            "diagnosis.json": Diagnosis}
 EXAMPLES = {
     "diagnosis.json": '{"route":"implementation","evidence":"specific observation","hypothesis":"specific next check","tests":["exact failing ID"]}',
-    "plan_check.json": '{"approved": false, "issues": [{"severity": "blocker", "criterion": "AC-2", '
+    "plan_check.json": '{"approved": false, "is_game": false, "issues": [{"severity": "blocker", "criterion": "AC-2", '
                        '"problem": "...", "suggestion": "..."}]}',
     "done.json": '{"summary": "...", "disputes": [{"test": "<exact failing test id>", "reason": "..."}]}',
     "review.json": '{"findings": [{"severity": "major", "file": "src/app.py", "line": 12, "issue": "...", "fix": "..."}]}',

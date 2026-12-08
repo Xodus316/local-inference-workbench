@@ -40,7 +40,7 @@ def prepare(runtime, request):
                            text=True, capture_output=True, timeout=30, check=True)
     config.sandbox.image = image.stdout.strip()
     bundle = {"mode": "build", "request": request.model_dump(), "repository": None, "tests": {},
-              "roles": config.roles.model_dump(), "web_research": False, "backend": {"name": "agentic-build"},
+              "roles": config.roles.model_dump(exclude_none=True), "web_research": False, "backend": {"name": "agentic-build"},
               "agentic_build": config.model_dump(mode="json"), "run_timeout_seconds": runtime.config.run_timeout_seconds,
               "config_digest": digest(runtime.config.model_dump(exclude={"rag"}))}
     with runtime.management:

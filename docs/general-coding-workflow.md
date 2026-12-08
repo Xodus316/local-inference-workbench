@@ -2,6 +2,14 @@
 
 General coding uses Agentic Build for new projects. The planner writes observable acceptance criteria, the plan checker reviews them, and the implementer writes the application and developer tests. An independent model authors acceptance tests against the public specification. The host qualifies those tests against an empty project, freezes their contents, and runs them against the implementation. Repair, dispute arbitration, code review and final verification use the same run directory and Git history.
 
+## Graphics and UI for games
+
+The plan checker marks playable visual games with `is_game`. After HyperInkling implements the approved game, Seal2 takes a dedicated graphics and UI turn. It can revise artwork, animation, effects, layout and HUD readability while preserving the game’s controls and mechanics. The pass receives the approved specification and works directly on the implemented game. It applies to games across platforms.
+
+The host checkpoints the candidate and reruns the configured setup, preflight, build and developer checks. If the edits break a gate, the host restores the pre-pass implementation before independent testing. If the check is interrupted, resuming the run checks the saved candidate. The final report records the model, revision and outcome. Visual quality still requires playtesting. [Starship comparison and screenshots](starship-duel-graphics-2026-12-07.md)
+
+The pinned General lineup routes the `game_artist` role to Seal2. For custom configurations, set `roles.game_artist` to a configured model alias. A model named `seal2` is selected automatically when present. Custom configurations without either setting continue straight to testing.
+
 ## Run from the command line
 
 Install the repository with `python -m pip install .`. Provision Git, Docker, the Linux OpenCode executable, and the models in your project profile. Copy one of the example profiles and set its sandbox image, executable path, build command, developer tests and acceptance command for your project. The acceptance command writes JUnit XML to `{junit}`. Pick an agent image that excludes private evaluators. [Example profiles](../agentic_build/examples/) · [Model and sandbox setup](../agentic_build/README.md)

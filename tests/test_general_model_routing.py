@@ -79,14 +79,16 @@ class GeneralRoutingTests(TestCase):
         self.assertEqual(self.config.general_lineup.sha256, hashlib.sha256(b"{}").hexdigest())
         self.group.__enter__.assert_not_called()
         with closing(router):
-            for role, expected in [("tester", "test_author"), ("arbiter", "plan_checker"), ("repairer", "repairer")]:
+            self.assertEqual(self.config.roles.game_artist, "seal2")
+            for role, expected in [("tester", "test_author"), ("arbiter", "plan_checker"), ("repairer", "repairer"),
+                                   ("game_artist", "reviewer")]:
                 name, profile = self.config.profile(role)
                 endpoint = router.ensure(name, role=role)
                 self.assertEqual(self.group.acquire.call_args.args[0], expected)
                 self.assertEqual(endpoint.model_id, profile.model)
                 self.assertEqual(self.bridge.sample_effort, profile.reasoning_effort)
                 self.assertEqual(endpoint.agent_base_url, "http://host.docker.internal:23456/v1")
-        self.assertEqual(self.bridge.wait_cleanup.call_count, 3)
+        self.assertEqual(self.bridge.wait_cleanup.call_count, 4)
         self.group.__exit__.assert_called_once()
 
     def test_changed_pin_or_role_is_rejected_before_opening_a_lease(self):

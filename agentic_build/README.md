@@ -3,8 +3,9 @@
 A from-scratch build workflow that works the way you would in a chat window: plan, build with tools, have a different model test it, repair, review, and finish when the host's own checks pass.
 
 ```
-prompt -> plan -> plan check -> implement + self-test -> independent tests <-> repair
-                                                       -> review -> fix -> back to tests -> done
+prompt -> plan -> plan check -> implement + self-test
+       -> game graphics and UI (visual games only)
+       -> independent tests <-> repair -> review -> fix -> back to tests -> done
 ```
 
 Agentic Build is the engine for General coding. LangGraph routes between steps. Models work through bounded OpenCode sessions. The host measures progress from Git diffs, exit codes and JUnit results. [General coding setup](../docs/general-coding-workflow.md)

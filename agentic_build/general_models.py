@@ -15,7 +15,9 @@ from .models import Endpoint
 
 # The prototype tester authors independent acceptance tests. Its additional
 # arbiter interprets the public contract, the same responsibility as plan checking.
-GENERAL_ROLE = {**{role: role for role in ROLES}, "tester": "test_author", "arbiter": "plan_checker"}
+# The existing reviewer lease is pinned to Seal2 in both General lineups.
+GENERAL_ROLE = {**{role: role for role in ROLES}, "tester": "test_author", "arbiter": "plan_checker",
+                "game_artist": "reviewer"}
 KEY_ENV = "AGENTIC_GENERAL_SESSION_KEY"
 
 

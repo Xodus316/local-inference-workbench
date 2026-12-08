@@ -137,6 +137,49 @@ class Base(unittest.TestCase):
 
 
 class HappyPathTests(Base):
+    def test_game_visuals_run_before_independent_tests_and_protect_the_spec_and_tests(self):
+        def visual_pass(task):
+            write(task, "assets/hud.css", ".hud { color: white }")
+            write(task, "tests/dev/test_dev.py", "")
+            write(task, "SPEC.md", "Changed specification")
+
+        state = self.build(base_scripts(
+            plan_checker=lambda task: out(task, "plan_check.json", {"approved": True, "is_game": True}),
+            game_artist=visual_pass))
+        self.assertEqual(self.agent.calls, ["planner", "plan_checker", "implementer", "game_artist", "tester", "reviewer"])
+        self.assertEqual(state["status"], "completed", state["stop_reason"])
+        self.assertEqual(state["report"]["game_visuals"]["status"], "passed host checks")
+        self.assertTrue((self.run_.workspace.path / "assets/hud.css").is_file())
+        self.assertEqual((self.run_.workspace.path / "tests/dev/test_dev.py").read_text(), DEV_TEST)
+        self.assertIn("AC-1", (self.run_.workspace.path / "SPEC.md").read_text())
+
+    def test_regressing_game_visuals_restore_the_playable_revision(self):
+        state = self.build(base_scripts(
+            plan_checker=lambda task: out(task, "plan_check.json", {"approved": True, "is_game": True}),
+            game_artist=lambda task: write(task, "src/calc.py", "invalid Python syntax")))
+        self.assertEqual(state["status"], "completed", state["stop_reason"])
+        self.assertEqual(state["game_visuals"]["status"], "restored implementation after failed host checks")
+        self.assertEqual((self.run_.workspace.path / "src/calc.py").read_text(), GOOD)
+        self.assertEqual(self.agent.calls.count("game_artist"), 1)
+
+    def test_resume_game_visuals_rechecks_saved_art_without_repeating_model_turn(self):
+        original = Run.own_gates
+        def interrupt_visual_check(run, *args, **kwargs):
+            if run.state.get("visuals_awaiting_gates"):
+                raise RuntimeError("simulated gate interruption")
+            return original(run, *args, **kwargs)
+
+        with mock.patch.object(Run, "own_gates", interrupt_visual_check):
+            state = self.build(base_scripts(
+                plan_checker=lambda task: out(task, "plan_check.json", {"approved": True, "is_game": True}),
+                game_artist=lambda task: write(task, "hud.css", "button { color: white }")))
+        self.assertEqual(state["resume_at"], "game_visuals")
+        candidate = state["visuals_awaiting_gates"]["candidate"]
+        resumed = Run(self.tmp / "run", config(), agent=self.agent).execute()
+        self.assertEqual(resumed["status"], "completed", resumed["stop_reason"])
+        self.assertEqual(resumed["game_visuals"]["candidate"], candidate)
+        self.assertEqual(self.agent.calls.count("game_artist"), 1)
+
     def test_clean_build_passes_every_step_once(self):
         state = self.build(base_scripts())
         self.assertEqual(state["status"], "completed", state["stop_reason"])

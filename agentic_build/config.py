@@ -62,6 +62,7 @@ class Roles(Strict):
     repairer: str
     reviewer: str
     arbiter: str
+    game_artist: str | None = None
 
 
 class Commands(Strict):
@@ -146,6 +147,10 @@ class Config(Strict):
             if (profile.kind == "general") != (self.general_lineup is not None):
                 raise ValueError("General model profiles require one shared General deployment")
         missing = {getattr(self.roles, r) for r in ROLES} - set(self.models)
+        if self.roles.game_artist is None and "seal2" in self.models:
+            self.roles.game_artist = "seal2"
+        if self.roles.game_artist is not None and self.roles.game_artist not in self.models:
+            missing.add(self.roles.game_artist)
         if missing:
             raise ValueError("roles reference unknown model profiles: " + ", ".join(sorted(missing)))
         return self
