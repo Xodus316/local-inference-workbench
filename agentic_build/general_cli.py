@@ -24,7 +24,7 @@ def main(argv=None):
     if args.action == "prepare":
         if not args.config or not args.request:
             parser.error("prepare requires --config and --request")
-        from orchestrator.agentic_coding import profile_for_build, prompt_for
+        from orchestrator.agentic_coding import profile_for_build, prompt_for, with_references
         from orchestrator.config import Config as WorkbenchConfig
         from orchestrator.schemas import Request
         request = Request.model_validate_json(args.request.read_bytes())
@@ -39,6 +39,7 @@ def main(argv=None):
         if args.pin:
             from .general_models import with_general_lineup
             config = with_general_lineup(config, args.pin)
+        config = with_references(config, request)
         if args.opencode:
             config.sandbox.opencode_binary = str(args.opencode.resolve(strict=True))
         prompt = prompt_for(request.model_dump())

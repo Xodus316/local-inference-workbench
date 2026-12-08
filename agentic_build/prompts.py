@@ -91,6 +91,7 @@ Write the specification with these sections:
 4. Public interface: how users and tests interact with the result (CLI, HTTP routes, DOM elements and accessible names, functions). Black-box tests will rely only on this.
 5. Acceptance criteria: a numbered list using ids `AC-1`, `AC-2`, ... Each criterion must be observable through the public interface, unambiguous and independently testable. Cover the whole request, including errors and edge cases.
 6. Non-goals.
+For a visual game, include an original static SVG mockup of a representative gameplay moment in a fenced `svg` block before the non-goals. Show the camera, subjects, effects and HUD at 1440 × 900 using a viewBox. Use inline shapes, paths, colours and text. Use the requested visual references. This image is a planning target.
 
 These host commands will build and test the project; plan for them:
 {_commands(config)}{_env(config)}
@@ -126,13 +127,14 @@ Check that:
 
 Use only these issue severities: `blocker` if building or testing the plan would go wrong without a fix, and `minor` for all other issues. For software people interact with, check that SPEC.md states the resulting state after every user action (for example start, pause, resume, restart and errors); an action whose outcome could be read two ways is a blocker. Before raising a blocker, check that SPEC.md does not already cover it. A belief about what a tool, library or browser API can or cannot do, which you have not verified, is `minor`. Set `approved` to true when there are no blockers. Do not edit any file.{revision}
 Set `is_game` to true when the deliverable is a playable game with a visual interface, including changes to such a game. Game-related websites, tools, libraries and nonvisual programs should use false.
+For a static browser game also return `browser_replay` with `entry` (the project-relative HTML entry in the spec) and exactly three sequential `shots`. Each shot has a short `label` and an ordered `actions` array. Start play, exercise real controls, then show a busy moment and a closely spaced follow-up that exposes animation timing. Actions are {{"kind":"click","value":"CSS selector"}}, {{"kind":"left","x":720,"y":450}}, {{"kind":"right","x":720,"y":450}}, {{"kind":"key","value":"ArrowRight"}} or {{"kind":"wait","ms":250}}. Use 1440 × 900 coordinates and a maximum of eight actions per shot. A project-native capture command can handle other platforms.
 {_output("plan_check.json")}"""
 
 
 def game_visuals(config) -> str:
     return f"""Refine the graphics and user interface of the working game in this checkout. Read SPEC.md and inspect the implementation first.
 Play through the normal entry point using available preview tools. Inspect the default play scale and a busy gameplay moment. Make concrete improvements to the most important visual weaknesses: recognizable silhouettes, readable action, visual hierarchy, contrast, and controls and status displays that fit the viewport. Use any supplied visual references and preserve the requested style.
-Keep the controls, rules, balance, public interfaces and test expectations intact. Edit the game and its assets directly. Check the revised game in its normal play flow using the available tools and run the developer checks. Summarize the changes and the checks you actually performed.
+Keep the controls, rules, balance, public interfaces and test expectations intact. Edit the game and its assets directly. Use the host's screenshot feedback as visual evidence. Keep temporary preview tools and captures out of the delivered game. Check the revised game in its normal play flow using the available tools and run the developer checks. Summarize the changes and the checks you actually performed.
 {_commands(config)}{_env(config)}"""
 
 

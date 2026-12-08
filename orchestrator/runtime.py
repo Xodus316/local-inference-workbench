@@ -107,6 +107,8 @@ class Runtime(CodeBuild, Stages):
             return prepare(self, Request.model_validate(raw))
         raw=normalize_request(raw,general)
         request = Request.model_validate(raw)
+        if request.visual_references:
+            raise ValueError("Image references require the Agentic Build workflow")
         use_general=general is not None and request.mode=='build'
         if use_general and whole_project is not None:
             raise ValueError('Configure General workflow options in build.general_coding, not per-request overrides')

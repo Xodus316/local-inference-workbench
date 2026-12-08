@@ -4,7 +4,7 @@ A from-scratch build workflow that works the way you would in a chat window: pla
 
 ```
 prompt -> plan -> plan check -> implement + self-test
-       -> game graphics and UI (visual games only)
+       -> game graphics and UI (replay, vision critique, one Seal2 revision and comparison)
        -> independent tests <-> repair -> review -> fix -> back to tests -> done
 ```
 
@@ -50,6 +50,7 @@ Agents write **code and tests** with tools. **Documents and verdicts** are the s
 | Plan | Planner | The planner replies with the spec; the host saves it as `SPEC.md` and requires acceptance criteria `AC-1`, `AC-2`, ... |
 | Plan check | Plan checker | Blockers go back to the planner, up to `plan_revisions` times. Optional human approval (`approve_plan`). |
 | Implement | Implementer | Writes code and its own tests, runs and fixes them. Host reruns setup, build and developer tests; failures go back, up to `implement_attempts`. |
+| Game graphics and UI | Seal2 and local vision reviewer | Compare the planning mockup, supplied references and gameplay at a fixed viewport. Seal2 makes one revision from the screenshot critique. The host retains the frames and reruns the gates. |
 | Independent tests | Tester | May write only under `tests/acceptance/`. Every `AC-n` must appear in a test, and every test must fail on the plan-only project (red check). Problems go back, up to `tester_fix_attempts`. |
 | Acceptance | Host | Runs the frozen suite (restored if anything changed it). Failures become bug reports for repair. |
 | Repair | Repairer | Fixes the app; edits to tests are reverted. May dispute a test, which the arbiter rules on from `SPEC.md` alone. A `test_wrong` or `spec_ambiguous` ruling sends that test back to the tester. |

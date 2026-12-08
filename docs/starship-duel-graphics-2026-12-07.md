@@ -41,3 +41,31 @@ Before coding, each model chose live searches and source pages for both ship cla
 | HyperQwen · medium | 64.6 s + 6.1 s retry | 115.7 / 31.3 | 24m 49s | 87.7 |
 
 HyperQwen found sources on all three topics, then repeated itself while describing the Galaxy. Its retry reused the saved sources and produced one summary per topic. Research wall time includes web retrieval. Throughput uses completion tokens divided by measured model-request time. Implementation time excludes model loading, research, browser testing and host repairs.
+
+## December 8 follow-up with Seal2 as the game artist
+
+This run started with the repaired HyperInkling game and gave Seal2 the graphics and UI pass. The original plan had no screenshots, so the trial supplied an Astra screenshot for ship art and a Vanguard screenshot for tactical interface design. Gemma 4 31B inspected the images and matching browser captures on the RTX 3090. Seal2 received its written feedback. New game plans now save a planning mockup, and the workflow captures actual gameplay once the implementation runs.
+
+HyperInkling's starting build ran at 60.0 FPS in the scripted encounter. Seal2's first pass added hull and combat effects, but playback fell to 1.80 FPS. Its first revision improved the enemy hull readout and still ran at only 1.71 FPS. Both builds passed the eight independent gameplay checks. A separate Chromium experiment raised playback from 1.5 to 54.3 FPS by suppressing live canvas shadow blurs. The workflow now measures real-time playback in addition to capturing matched frames. If a final revision repeats a severe slowdown, it restores the most recent revision that passed the frame-rate check.
+
+The host supplied the blur diagnosis and the replay command. Seal2 made the game-code repair in `web/render.js`, caching glow sprites and the nebula background and drawing beams and shields with layered strokes. The repaired build held **60.0 FPS** in the scripted exchange. A second test opened the single-file game directly in Chromium and measured **60.0 FPS** over four seconds, with a 95th-percentile frame time of **16.7 ms**. It also passed all eight gameplay checks, including four shield and weapon facings, a completed duel, restart and re-engagement.
+
+| HyperInkling starting build | Delivered after Seal2's repair |
+|---|---|
+| [![Starting game during the weapons exchange](assets/starship-duel-2026-12-07/feedback-baseline.png)](assets/starship-duel-2026-12-07/feedback-baseline.png) | [![Repaired game at the same moment, with the enemy hull gauge and a bright white shield impact](assets/starship-duel-2026-12-07/feedback-delivered.png)](assets/starship-duel-2026-12-07/feedback-delivered.png) |
+
+The enemy hull gauge makes damage easier to track. The bright impact arc still hides both bows during a close exchange. Astra's reference keeps the Galaxy's saucer, nacelles and individual beam origins legible at a glance, and its planet and nebula give the battlefield more depth. The performance repair succeeded. The visual target remains only partly met.
+
+| Tested step | Model | Wall time | Output tokens/s | Judgment |
+|---|---|---:|---:|---|
+| Review starting build | Gemma 4 31B | 37s | 30.1 | Passed on retry |
+| First graphics and UI pass | Seal2 | 13m 40s | 202.2 | Gameplay passed, pacing failed |
+| Review first pass | Gemma 4 31B | 2m 32s | 31.9 | Produced revision feedback |
+| Revise graphics | Seal2 | 14m 52s | 188.5 | HUD improved, pacing failed |
+| Compare first revision | Gemma 4 31B | 3m 20s | 30.0 | Completed visual comparison |
+| Repair playback from saved revision | Seal2 | 8m 53s | 229.3 | Build checks passed, original speed recovered |
+| Compare repaired revision | Gemma 4 31B | 59s | 33.9 | Completed visual comparison, partial visual improvement |
+| Independent gameplay checks | Chromium | 3.6s | — | 8 of 8 passed |
+| Independent packaged playback | Chromium | 5.4s | — | 60.0 FPS |
+
+The repair time covers the resumed attempt, including model startup and build checks. The repair's 229.3 output tokens/s is the total of 49,834 completion tokens divided by 217.3 seconds of completed model requests. Browser-only checks generate no tokens. The measurements cover one machine, viewport and encounter.

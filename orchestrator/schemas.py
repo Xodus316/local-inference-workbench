@@ -1,5 +1,6 @@
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from agentic_build.game_evidence import VisualReference
 
 class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -95,6 +96,7 @@ MAX_SOURCE_BYTES = 180_000
 
 
 class Request(Record):
+    visual_references: list[VisualReference] = Field(default_factory=list, max_length=3)
     prompt: str = Field(min_length=1, max_length=20000)
     mode: Literal["auto","fast","balanced","research","verified","deep","plan","edit","build"] = "auto"
     sources: list[Source] = Field(default_factory=list, max_length=MAX_SOURCES)
@@ -108,6 +110,8 @@ class Request(Record):
 
     @model_validator(mode="after")
     def scope(self):
+        if self.visual_references and self.mode != "build":
+            raise ValueError("Visual references require Build mode")
         if not self.prompt.strip():
             raise ValueError("Empty prompt")
         if self.mode in {"plan","edit"}:

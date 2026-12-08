@@ -34,6 +34,7 @@ def prepare(runtime, request):
     if request.control_files or request.build_profile not in (None, "offline-project-reviewed-v1"):
         raise ValueError("Agentic Build uses the operator's configured project checks")
     config = profile_for_build(runtime.config.build)
+    config = with_references(config, request)
     if config.sandbox.kind != "docker" or config.agent.kind != "opencode":
         raise ValueError("The Workbench service requires a Docker/OpenCode Agentic Build profile")
     image = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", config.sandbox.image],
@@ -45,6 +46,13 @@ def prepare(runtime, request):
               "config_digest": digest(runtime.config.model_dump(exclude={"rag"}))}
     with runtime.management:
         return runtime.store.get(runtime.store.create(bundle))
+
+
+def with_references(config, request):
+    if request.visual_references:
+        return profiles.Config.model_validate({**config.model_dump(), "visual_references":
+            [*config.visual_references, *request.visual_references]})
+    return config
 
 
 def prompt_for(request):
@@ -66,7 +74,8 @@ def session_metrics(directory):
             event = json.loads(line)
             if event["kind"] == "session":
                 values.append({"role": event["role"], "model": event["model"], "stage": event["title"],
-                               "elapsed_seconds": event["seconds"], "ok": event["ok"]})
+                               "elapsed_seconds": event["seconds"], "ok": event["ok"],
+                               **({"tokens_per_second": event["tokens_per_second"]} if "tokens_per_second" in event else {})})
     return values
 
 
@@ -119,7 +128,11 @@ def execute(runtime, run_id, bundle):
         return "blocked", {"error": state["cleanup_error"], "worktree": str(run.workspace.path)}
     if state["status"] == "awaiting_approval":
         plan = run.workspace._git("show", state["head"] + ":SPEC.md")
-        runtime.store.update(run_id, "running", result={"output": {"plan": plan}, "worktree": str(run.workspace.path)})
+        output = {"plan": plan}
+        if state.get("planning_images") or state.get("reference_images"):
+            output["visual_targets"] = [*state.get("reference_images", []), *state.get("planning_images", [])]
+            output["evidence_root"] = str(run.dir)
+        runtime.store.update(run_id, "running", result={"output": output, "worktree": str(run.workspace.path)})
         runtime.store.request_pause(run_id)
         raise WorkflowPaused()
     result = {"worktree": str(run.workspace.path), "output": {"report": state["report"]}}

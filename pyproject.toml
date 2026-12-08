@@ -7,7 +7,7 @@ name = "local-inference-workbench"
 version = "0.1.0"
 requires-python = ">=3.11"
 description = "A local multi-model reasoning and code review workbench"
-dependencies = ["langgraph>=1.0,<2", "pydantic>=2.10,<3"]
+dependencies = ["langgraph>=1.0,<2", "pydantic>=2.10,<3", "Pillow>=10"]
 
 [project.optional-dependencies]
 pdf = ["pypdf==6.20.1"]
@@ -22,5 +22,5 @@ include = ["orchestrator*", "agentic_build*", "examples.hyperqwen"]
 
 [tool.setuptools.package-data]
 orchestrator = ["static/*"]
-agentic_build = ["examples/*.json", "examples/*.Dockerfile"]
+agentic_build = ["examples/*.json", "examples/*.Dockerfile", "tools/*.cjs"]
 "orchestrator.chat" = ["static/*"]

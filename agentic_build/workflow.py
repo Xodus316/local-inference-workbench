@@ -24,14 +24,15 @@ from typing import Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from . import junit, outputs, prompts, work_units
+from . import game_review, junit, outputs, prompts, work_units
 from .agents import OpenCodeAgent, SessionResult, Task
 from .config import Config
 from .models import GpuArbiter, ensure_network, make_servers
 from .runner import JUNIT, CommandResult, make as make_runner
 from .workspace import Workspace, matches
 
-STEPS = ("plan", "plan_check", "implement", "game_visuals", "tester", "acceptance", "diagnose", "repair", "arbitrate", "review", "fix",
+STEPS = ("plan", "plan_check", "game_plan_capture", "implement", "game_baseline", "game_visuals", "game_feedback", "game_revision",
+         "game_compare", "tester", "acceptance", "diagnose", "repair", "arbitrate", "review", "fix",
          "final", "stop")
 TOOLS = Path(__file__).resolve().parent / "tools"
 MAX_DIFF = 200_000
@@ -127,6 +128,15 @@ class Run:
         line = {"time": time.time(), "kind": kind, **(data or {})}
         with (self.dir / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(line, default=str) + "\n")
+
+    def release_models_for_vision(self):
+        if self.config.general_lineup is not None:
+            from .general_models import GeneralModels
+            self.arbiter.close()
+            self.arbiter = GeneralModels(self.config, self.dir, self.event)
+        elif self.arbiter.active is not None:
+            self.arbiter.servers[self.arbiter.active].deactivate()
+            self.arbiter.active, self.arbiter.endpoint = None, None
 
     def approve_plan(self):
         if self.state["status"] != "awaiting_approval":
@@ -473,6 +483,12 @@ class Run:
         `output_fix_attempts` retries quoting it; those retries are separate
         from the plan-checker revisions counted by `plan_revisions`.
         """
+        if self.config.visual_references and "reference_review" not in state:
+            state["reference_images"] = game_review.references(self)
+            state["reference_review"] = game_review.critique(self, "source-references",
+                [("Supplied reference", state["reference_images"])],
+                "Describe the visual targets the planner and game artist should preserve, including proportions, camera and UI.")
+            self.save()
         state["counters"]["plan"] += 1
         spec = self.workspace.path / "SPEC.md"
         rejected = None
@@ -483,8 +499,11 @@ class Run:
             title = "Plan" if not attempt else "Plan (reply again)"
             before = spec.stat().st_mtime_ns if spec.is_file() else None
             current = spec.read_text(encoding="utf-8", errors="replace") if state["plan_issues"] and spec.is_file() else None
+            brief = state["prompt"]
+            if state.get("reference_review"):
+                brief += "\nObservations from the supplied reference images:\n" + state["reference_review"]["notes"]
             result = self.session(state, "planner", title,
-                                  prompts.plan(self.config, state["prompt"], state["plan_issues"], rejected, current),
+                                  prompts.plan(self.config, brief, state["plan_issues"], rejected, current),
                                   "planner")
             text, found, responses = "", [], ""
             for candidate in (result.reply, *result.answers):  # Final reply first, then earlier finished answers
@@ -520,6 +539,13 @@ class Run:
         result = self.session(state, "plan_checker", "Plan check", prompt, "readonly")
         check = self.output(state, "plan_checker", "plan_check.json", result, prompt)
         blockers = [i.model_dump() for i in check.issues if i.severity == "blocker"]
+        spec = (self.workspace.path / "SPEC.md").read_text(encoding="utf-8")
+        svg = game_review.mockup(spec) if check.is_game else None
+        if check.is_game and self.config.roles.game_artist:
+            if not check.browser_replay and not self.config.commands.capture_game and re.search(r"\.html?\b", spec, re.I):
+                blockers.append({"severity": "blocker", "problem": "Provide a static HTML entry point and three public gameplay moments for browser_replay."})
+            if (check.browser_replay or self.config.commands.capture_game) and not (svg or state.get("reference_images")):
+                blockers.append({"severity": "blocker", "problem": "Include a valid SVG gameplay mockup in a fenced svg block in SPEC.md."})
         if not check.approved and not blockers:
             blockers = [{"severity": "blocker", "criterion": None, "suggestion": "",
                          "problem": "The checker did not approve the plan."}]
@@ -530,6 +556,20 @@ class Run:
             return
         state.update(plan_issues=[], is_game=check.is_game, scaffold=state["head"],
                      minor_findings=[{"stage": "plan", **i.model_dump()} for i in check.issues])
+        if check.is_game and self.config.roles.game_artist:
+            if check.browser_replay:
+                state["browser_replay"] = check.browser_replay.model_dump()
+            if svg:
+                state["next"] = "game_plan_capture"
+                return
+        self._plan_ready(state)
+
+    def step_game_plan_capture(self, state):
+        spec = (self.workspace.path / "SPEC.md").read_text(encoding="utf-8")
+        state["planning_images"] = game_review.capture(self, "planning", svg=game_review.mockup(spec))
+        self._plan_ready(state)
+
+    def _plan_ready(self, state):
         if self.config.approve_plan and not state["plan_approved"]:
             state.update(status="awaiting_approval", resume_at="implement", next="end")
             self.event("awaiting_plan_approval")
@@ -559,7 +599,7 @@ class Run:
         self.commit(state, f"Implementation attempt {state['counters']['implement']}" + ("" if ok else " (gates failing)"))
         next_step = "tester" if not state["acceptance_hash"] else "acceptance"
         if state.get("is_game") and self.config.roles.game_artist:
-            next_step = "game_visuals"
+            next_step = "game_baseline" if state.get("browser_replay") or self.config.commands.capture_game else "game_visuals"
         if ok:
             state.update(implement_feedback=None, next=next_step)
         elif state["counters"]["implement"] < self.config.limits.implement_attempts:
@@ -573,12 +613,120 @@ class Run:
             self.stop(f"The implementation did not pass its own gates after {state['counters']['implement']} attempts: "
                       + feedback[:500])
 
-    def step_game_visuals(self, state):
+    def _review_game_frames(self, state, phase, question):
+        evidence = state.setdefault("visual_evidence", {})
+        if phase not in evidence:
+            try:
+                images = game_review.capture(self, phase, replay=state.get("browser_replay"))
+            except game_review.ReplayInputError as error:
+                key = {"first-pass": "game_visuals", "revised": "game_revision"}.get(phase)
+                art = state.get(key, {})
+                if art.get("candidate") != state["head"] or art.get("base") == state["head"]:
+                    raise
+                self.workspace.restore(self.workspace.changed_paths(art["base"]), art["base"])
+                self.commit(state, "Restore working game controls after screenshot replay regression")
+                art.update(status="restored after a gameplay replay input failed", replay_error=str(error))
+                self.event("game_replay_restored", {"phase": phase, "reason": str(error)})
+                self.save()
+                images = game_review.capture(self, phase, replay=state.get("browser_replay"))
+            evidence[phase] = {"revision": state["head"], "images": images}
+            self.save()
+        record = evidence[phase]
+        if record["revision"] != state["head"]:
+            raise ValueError(f"{phase} screenshots belong to another game revision")
+        if state.get("browser_replay") and not self.config.commands.capture_game and "pacing" not in record:
+            first = game_review.measure_pacing(self, state["browser_replay"])
+            samples = [first]
+            baseline = evidence["baseline"].get("pacing", {}).get("fps", first["fps"])
+            if phase != "baseline" and game_review.severe_slowdown(first["fps"], baseline):
+                samples.append(game_review.measure_pacing(self, state["browser_replay"]))
+            fps = max(sample["fps"] for sample in samples)
+            record["pacing"] = {"samples": samples, "fps": fps, "baseline_fps": baseline,
+                                "severe_slowdown": game_review.severe_slowdown(fps, baseline)}
+            self.event("game_frame_pacing", {"phase": phase, **record["pacing"]})
+            self.save()
+        pacing = record.get("pacing")
+        if pacing:
+            question += (f"\nMeasured real-time playback: {pacing['fps']:.1f} FPS on this revision and "
+                         f"{pacing['baseline_fps']:.1f} FPS on the original implementation.")
+        groups = [("Reference", state.get("reference_images")), ("Plan", state.get("planning_images"))]
+        groups += [(label, evidence[label]["images"]) for label in ("baseline", "first-pass", "revised") if label in evidence]
+        if "review" not in record:
+            record["review"] = game_review.critique(self, phase, groups, question)
+            self.save()
+        return record["review"]["notes"]
+
+    def step_game_baseline(self, state):
+        question = "Give the artist three concrete improvements to align this game with the visual targets at default zoom."
+        try:
+            self._review_game_frames(state, "baseline", question)
+        except game_review.ReplayInputError as error:
+            if state.get("replay_corrected"):
+                raise
+            prompt = ("Correct the browser replay to use the implemented entry point and public controls. Inspect the "
+                      "implementation. Preserve the same three intended moments and camera. Return a plan_check.json "
+                      "object with approved=true, is_game=true and the corrected browser_replay. Each of its three "
+                      "shots has label and actions. Keep the action format from the original replay.\n"
+                      + json.dumps(state["browser_replay"]) + "\nHost capture error:\n" + str(error))
+            result = self.session(state, "plan_checker", "Correct gameplay replay inputs", prompt, "readonly")
+            corrected = self.output(state, "plan_checker", "plan_check.json", result, prompt)
+            if not corrected.browser_replay:
+                raise ValueError("Replay correction did not provide three gameplay moments") from error
+            state["browser_replay"] = corrected.browser_replay.model_dump()
+            state["replay_corrected"] = True
+            self.save()
+            self._review_game_frames(state, "baseline", question)
+        state["next"] = "game_visuals"
+
+    def step_game_feedback(self, state):
+        self._review_game_frames(state, "first-pass", "Compare matching scenes after the first art pass. Give up to three specific, prioritized changes for one revision. Check silhouettes, effects across frames and HUD readability.")
+        state["next"] = "game_revision"
+
+    def step_game_compare(self, state):
+        if "frame_rate_fallback" not in state:
+            self._review_game_frames(state, "revised", "Compare the same moments across revisions. State which requested improvements are visible and which remain unresolved.")
+            evidence = state["visual_evidence"]
+            if evidence["revised"].get("pacing", {}).get("severe_slowdown"):
+                previous = "baseline" if evidence["first-pass"].get("pacing", {}).get("severe_slowdown") else "first-pass"
+                state["frame_rate_fallback"] = {"phase": previous, "revision": evidence[previous]["revision"]}
+                self.save()
+        if fallback := state.get("frame_rate_fallback"):
+            changed = self.workspace.changed_paths(fallback["revision"])
+            if changed:
+                self.workspace.restore(changed, fallback["revision"])
+                self.commit(state, "Restore game after confirmed frame-rate regression")
+            state["game_revision"]["status"] = f"restored {fallback['phase']} after repeated frame-rate regression"
+        state["next"] = "acceptance" if state["acceptance_hash"] else "tester"
+
+    def step_game_revision(self, state):
+        self.step_game_visuals(state, revision=True)
+
+    def step_game_visuals(self, state, revision=False):
         pending = state.get("visuals_awaiting_gates")
         if pending is None:
             base = state["head"]
-            result = self.session(state, "game_artist", "Improve game graphics and UI",
-                                  prompts.game_visuals(self.config), "game_visuals", bash=True)
+            prompt = prompts.game_visuals(self.config)
+            evidence = state.get("visual_evidence", {})
+            if evidence:
+                prompt += "\nImage review of your current build and the planning targets:\n" + evidence[
+                    "first-pass" if revision else "baseline"]["review"]["notes"]
+                pacing = evidence["first-pass" if revision else "baseline"].get("pacing")
+                if pacing and pacing["severe_slowdown"]:
+                    prompt += (f"\nRepair the measured rendering regression before other visual changes. Real-time "
+                               f"Chromium playback fell from {pacing['baseline_fps']:.1f} FPS to {pacing['fps']:.1f} "
+                               "FPS in the same replay. Profile expensive per-frame drawing, especially repeated large "
+                               "blurs, and cache reusable artwork. Keep the graphics improvements and controls.")
+            if state.get("reference_review"):
+                prompt += "\nSupplied reference details:\n" + state["reference_review"]["notes"]
+            if state.get("browser_replay") and not self.config.commands.capture_game:
+                game_review.prepare_pacing(self, state["browser_replay"])
+                prompt += ("\nYou can measure real-time playback with the host's fixed viewport and controls: "
+                           "run `node .agentic/in/game_capture.cjs` and inspect `.agentic/out/pacing.json`. "
+                           "Compare that FPS with the implementation baseline before finishing.")
+            if revision and state["game_visuals"].get("replay_error"):
+                prompt += "\nThe host restored the last working controls. Preserve this replay input:\n" + state["game_visuals"]["replay_error"]
+            result = self.session(state, "game_artist", "Revise game from screenshot feedback" if revision else
+                                  "Improve game graphics and UI", prompt, "game_visuals", bash=True)
             candidate = base
             if self.workspace.changed_paths(base):
                 candidate = self.commit(state, "Checkpoint game graphics and UI changes")
@@ -597,10 +745,14 @@ class Run:
                 self.commit(state, "Restore implementation after failed game graphics checks")
                 self.event("game_visuals_gate_failed", {"feedback": feedback})
                 status = "restored implementation after failed host checks"
-        state["game_visuals"] = {**pending, "status": status, "model": self.config.roles.game_artist}
-        self.event("game_visuals_result", state["game_visuals"])
+        result_key = "game_revision" if revision else "game_visuals"
+        state[result_key] = {**pending, "status": status, "model": self.config.roles.game_artist}
+        self.event("game_visuals_result", state[result_key])
         del state["visuals_awaiting_gates"]
-        state["next"] = "acceptance" if state["acceptance_hash"] else "tester"
+        if state.get("visual_evidence"):
+            state["next"] = "game_compare" if revision else "game_feedback"
+        else:
+            state["next"] = "acceptance" if state["acceptance_hash"] else "tester"
 
     def step_tester(self, state):
         if state["tester_mode"] == "fix":
@@ -935,6 +1087,10 @@ class Run:
                   "elapsed_seconds": state["elapsed_seconds"], "final_commit": self.workspace.head()}
         if "game_visuals" in state:
             report["game_visuals"] = state["game_visuals"]
+            report["visual_review_status"] = "compared" if "review" in state.get("visual_evidence", {}).get("revised", {}) else "no completed pixel comparison"
+            for key in ("game_revision", "reference_images", "reference_review", "planning_images", "browser_replay", "visual_evidence", "frame_rate_fallback"):
+                if key in state:
+                    report[key] = state[key]
         state["report"] = report
         (self.dir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         (self.dir / "report.md").write_text(render(report), encoding="utf-8")
@@ -951,6 +1107,16 @@ def render(report: dict) -> str:
     if "game_visuals" in report:
         visual = report["game_visuals"]
         lines.append(f"- Game graphics and UI ({visual['model']}): {visual['status']}")
+        if "game_revision" in report:
+            lines.append(f"- Graphics revision: {report['game_revision']['status']}")
+        lines.append(f"- Screenshot review: {report.get('visual_review_status', 'unavailable')}")
+        for phase, entry in report.get("visual_evidence", {}).items():
+            if "review" in entry:
+                review = entry["review"]
+                lines.append(f"\n[{phase} comparison]({review['sheet']}) ({review['model']})\n\n{review['notes']}")
+                for image in entry["images"]:
+                    if "animation" in image:
+                        lines.append(f"\n[{phase} animation]({image['animation']})")
     if report["acceptance_history"]:
         lines.append("- Failing acceptance tests by round: " + " -> ".join(str(h["failing"]) for h in report["acceptance_history"]))
     if report["gates"]:

@@ -21,6 +21,7 @@
 <div id="build-help" hidden>Describe the Python program, its inputs, expected outputs and error cases. Build creates an independent test suite and runs the implementation in Docker.</div>
 <label>Request<textarea id="prompt" rows="4" required placeholder="What would you like the system to do?"></textarea></label>
 <details id="evidence"><summary>Supporting text</summary><label>Source text<textarea id="source" rows="4" placeholder="Paste text to cite in the answer"></textarea></label></details>
+<label id="game-reference-field" hidden>Game visual references (up to three PNGs)<input id="game-references" type="file" accept="image/png" multiple></label>
 <details id="build-control" hidden><summary>Trusted reference implementation (optional)</summary>
 <label>Top-level reference files<input type="file" multiple id="control-files"></label>
 <p>The service checks generated tests against these files before implementation. The models do not receive their source. Choose up to 40 files totaling 16,000 bytes.</p></details>

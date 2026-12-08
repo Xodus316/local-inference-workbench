@@ -9,6 +9,7 @@
   let internetSearch = null;
   let localSearch = null;
   let generalCoding = false;
+  let agenticBuild = false;
 
   async function api(path, body) {
     const options = { method: body === undefined ? "GET" : "POST", cache: "no-store",
@@ -198,7 +199,8 @@
       const dd = document.createElement("dd");
       dt.textContent = name; dd.textContent = value; info.append(dt, dd);
     }
-    el("input").textContent = JSON.stringify(row.bundle, null, 2);
+    el("input").textContent = JSON.stringify(row.bundle,
+      (key, value) => key === "png_base64" ? "(PNG retained with the run)" : value, 2);
     el('pause-note').textContent = row.status === 'pausing'
       ? 'Pause requested. Finishing the current operation and saving its result; keep the computer on until Paused.'
       : row.status === 'paused' ? 'Paused. Progress is saved. Reopen the same data directory after restart and choose Resume saved run.' : '';
@@ -289,6 +291,7 @@
     updateSearchHelp();
     el("build-help").hidden = el("mode").value !== "build";
     el("build-control").hidden = el("mode").value !== "build" || generalCoding;
+    el("game-reference-field").hidden = el("mode").value !== "build" || !agenticBuild;
     el("build-help").textContent = generalCoding
       ? "Describe the application, its behavior and error cases. General coding plans, builds, tests and reviews it using the configured toolchain."
       : "Describe the Python program, its inputs, expected outputs and error cases. Build creates an independent test suite and runs the implementation in Docker.";
@@ -342,6 +345,20 @@
     const controls = mode === "build" && !generalCoding ? Array.from(el("control-files").files) : [];
     if (!controls.length) return mutation("/api/runs", body);
     mutation("/api/runs", async () => {
+      if (mode === "build" && agenticBuild) {
+        const images = Array.from(el("game-references").files);
+        if (images.length > 3 || images.some(f => f.size > 4000000) || images.reduce((n, f) => n + f.size, 0) > 5000000)
+          throw new Error("Choose up to three PNGs, 4 MB each and 5 MB total");
+        if (images.length) body.visual_references = await Promise.all(images.map(async file => {
+          const reader = new FileReader();
+          const url = await new Promise((resolve, reject) => {
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error("Could not read " + file.name));
+            reader.readAsDataURL(file);
+          });
+          return {label: file.name, png_base64: url.split(",")[1]};
+        }));
+      }
       if (controls.length > 40 || controls.reduce((sum, file) => sum + file.size, 0) > 16000) {
         throw new Error("Choose up to 40 reference files totaling at most 16,000 bytes");
       }
@@ -365,6 +382,7 @@
       internetSearch = status.internet_search || null;
       localSearch = status.local_search || null;
       generalCoding = status.general_coding_enabled === true;
+      agenticBuild = status.general_coding_policy === "agentic-build-v1";
       el("mode").querySelector('option[value="build"]').textContent = status.general_coding_policy === "agentic-build-v1"
         ? "General coding (Agentic Build)" : generalCoding ? "General coding (legacy)" : "Build a Python project";
       const checkedTests = Array.from(el("test-options").querySelectorAll("input:checked"), item => item.value);

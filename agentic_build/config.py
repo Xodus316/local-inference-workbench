@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .game_evidence import VisualReference
 
 ROLES = ("planner", "plan_checker", "implementer", "tester", "repairer", "reviewer", "arbiter")
 
@@ -68,6 +69,7 @@ class Roles(Strict):
 class Commands(Strict):
     """Shell commands run by the host. Placeholders: {python}, {junit}."""
     setup: str | None = None
+    capture_game: str | None = None  # Optional project-native replay writing .agentic/out/frame-{1,2,3}.png
     build: str | None = None
     preflight: list[str] = []  # Cheap project-native checks, before broad gates.
     focused_tests: str | None = None  # Reads .agentic/in/failed-tests.json, writes {junit}.
@@ -132,6 +134,10 @@ class GeneralDeployment(Strict):
 
 class Config(Strict):
     general_lineup: GeneralDeployment | None = None
+    visual_references: list[VisualReference] = Field(default_factory=list, max_length=3)
+    vision_model: str | None = None  # Installed local Ollama vision tag. Unset discovers a vision-capable tag.
+    vision_port: int = Field(default=11434, ge=1, le=65535)
+    vision_device: Literal["cpu", "gpu"] = "cpu"
     models: dict[str, ModelProfile]
     roles: Roles
     commands: Commands
