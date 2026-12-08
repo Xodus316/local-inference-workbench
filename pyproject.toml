@@ -15,10 +15,12 @@ pdf = ["pypdf==6.20.1"]
 [project.scripts]
 inference-workbench = "orchestrator.__main__:main"
 inference-workbench-panel = "orchestrator.desktop:main"
+general-coding = "agentic_build.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["orchestrator*"]
+include = ["orchestrator*", "agentic_build*", "examples.hyperqwen"]
 
 [tool.setuptools.package-data]
 orchestrator = ["static/*"]
+agentic_build = ["examples/*.json", "examples/*.Dockerfile"]
 "orchestrator.chat" = ["static/*"]

@@ -87,6 +87,7 @@ class Backend(OwnedBackend):
 
 
 class Worker(native.Worker):
+    planner_documentation = False
     def __init__(self,executable,bridge,pin,*,source_bytes,test_bytes,role='repairer'):
         if role != 'repairer' or not isinstance(bridge,Bridge):
             raise ValueError('Require an explicit HyperInkling repair bridge')

@@ -99,6 +99,12 @@ class Runtime(CodeBuild, Stages):
     def prepare(self, raw, *, whole_project=None):
         from .general_coding import normalize_request
         general=self.config.build.general_coding
+        from .general_coding import AgenticCodingConfig
+        if isinstance(general, AgenticCodingConfig) and isinstance(raw, dict) and raw.get("mode") == "build":
+            if whole_project is not None:
+                raise ValueError("Configure General workflow options in build.general_coding, not per-request overrides")
+            from .agentic_coding import prepare
+            return prepare(self, Request.model_validate(raw))
         raw=normalize_request(raw,general)
         request = Request.model_validate(raw)
         use_general=general is not None and request.mode=='build'
@@ -237,7 +243,7 @@ class Runtime(CodeBuild, Stages):
             if not self._config_matches(row["bundle"]):
                 raise ValueError("Configuration changed; prepare another scope")
             identity = getattr(self.provider, "identity", None)
-            if callable(identity) and identity() != row["bundle"].get("backend"):
+            if "agentic_build" not in row["bundle"] and callable(identity) and identity() != row["bundle"].get("backend"):
                 raise ValueError("Backend identity changed; prepare another scope")
             if resume and (not row["approved"] or self.store.has_unknown(run_id)):
                 raise ValueError("The interrupted run has an unresolved call or approval")
@@ -419,16 +425,20 @@ class Runtime(CodeBuild, Stages):
                         self.deadline = time.monotonic() + approved_deadline - time.time()
                     self.store.update(run_id, "running")
                 self._guard(run_id)
-                state = self.graph.invoke({"run_id":run_id})
-                self._guard(run_id)
-                status, result = self._finish(state, run_id)
+                if "agentic_build" in row["bundle"]:
+                    from .agentic_coding import execute
+                    status, result = execute(self, run_id, row["bundle"])
+                else:
+                    state = self.graph.invoke({"run_id":run_id})
+                    self._guard(run_id)
+                    status, result = self._finish(state, run_id)
                 result["metrics"] = self.metrics(run_id)
                 with self.management:
                     self._guard(run_id)
                     self.store.update(run_id, status, result=result)
             except WorkflowPaused:
                 try:
-                    release = getattr(self.provider, 'pause', None)
+                    release = None if "agentic_build" in self.store.get(run_id)["bundle"] else getattr(self.provider, 'pause', None)
                     cleanup = release(run_id) if callable(release) else {'inference': 'settled', 'owned_backend': 'not_managed'}
                     with self.management:
                         if self.events[run_id].is_set():
@@ -452,8 +462,12 @@ class Runtime(CodeBuild, Stages):
                 self.queue.task_done()
 
     def metrics(self, run_id):
+        row = self.store.get(run_id)
+        if "agentic_build" in row["bundle"]:
+            from .agentic_coding import session_metrics
+            return session_metrics(self.store.directory / "agentic-build" / run_id)
         values = []
-        for call in self.store.get(run_id)["calls"]:
+        for call in row["calls"]:
             raw = self.store.cached(run_id, call["stage"])
             usage = raw.get("usage") or {}
             durations = raw.get("durations_ns") or {}

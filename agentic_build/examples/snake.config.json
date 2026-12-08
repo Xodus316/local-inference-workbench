@@ -1,0 +1,90 @@
+{
+  "models": {
+    "hyperqwen-high": {
+      "kind": "hyperqwen",
+      "model": "auto",
+      "context": 98304,
+      "output_tokens": 32768,
+      "reasoning_effort": "high",
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "hyperqwen": {
+        "port": 18031,
+        "network": "agentic-build"
+      }
+    },
+    "hyperqwen-medium": {
+      "kind": "hyperqwen",
+      "model": "auto",
+      "context": 98304,
+      "output_tokens": 32768,
+      "reasoning_effort": "medium",
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "hyperqwen": {
+        "port": 18031,
+        "network": "agentic-build"
+      }
+    },
+    "gemma-26b-planner": {
+      "kind": "ollama",
+      "model": "gemma4:26b-a4b-it-mtp-q4_K_M-ctx32k",
+      "base_url": "http://127.0.0.1:11434",
+      "agent_base_url": "http://host.docker.internal:11434",
+      "context": 32768,
+      "output_tokens": 16384
+    },
+    "gemma-31b": {
+      "kind": "ollama",
+      "model": "gemma4:31b-iq4_xs-ctx32k",
+      "base_url": "http://127.0.0.1:11434",
+      "agent_base_url": "http://host.docker.internal:11434",
+      "context": 32768,
+      "output_tokens": 16384
+    }
+  },
+  "roles": {
+    "planner": "gemma-26b-planner",
+    "plan_checker": "hyperqwen-medium",
+    "implementer": "hyperqwen-high",
+    "tester": "gemma-31b",
+    "repairer": "hyperqwen-high",
+    "reviewer": "gemma-31b",
+    "arbiter": "gemma-26b-planner"
+  },
+  "commands": {
+    "build": "for f in web/*.js; do node --check \"$f\" || exit 1; done",
+    "dev_tests": "{python} .agentic/tools/junit_unittest.py tests/dev .agentic/dev-junit.xml",
+    "acceptance": "{python} .agentic/tools/junit_unittest.py tests/acceptance {junit}",
+    "lint": [],
+    "acceptance_dir": "tests/acceptance"
+  },
+  "sandbox": {
+    "kind": "docker",
+    "image": "agentic-build/snake-agent:20261125-v3",
+    "gate_network": "none",
+    "agent_network": "agentic-build",
+    "opencode_binary": "C:/tools/opencode-linux-x64/opencode",
+    "must_not_exist": [
+      "/opt/evaluation"
+    ]
+  },
+  "agent": {
+    "kind": "opencode"
+  },
+  "limits": {
+    "plan_revisions": 2,
+    "implement_attempts": 4,
+    "tester_fix_attempts": 2,
+    "repair_rounds": 8,
+    "no_progress_rounds": 3,
+    "review_rounds": 2,
+    "disputes_per_test": 1,
+    "wall_clock_seconds": 7200,
+    "session_timeout_seconds": 3600,
+    "session_steps": 200,
+    "builder_session_seconds": 1200
+  },
+  "approve_plan": false,
+  "environment_notes": "The offline image provides Python 3.12, Node, Chromium and the Node Playwright package (NODE_PATH points at /opt/browser/node_modules, so Node scripts can require('playwright')). Commands run in /work with networking disabled; the gate runner starts no server. Browser tests are Python unittest tests that start a server for web/ on a free 127.0.0.1 port in setUp, run a small Node Playwright script with subprocess (launch Chromium headless, open the page, send real keyboard input, read the rendered DOM, and use page.clock to control time), check its output, and stop the server in tearDown. Developer tests belong under tests/dev and independent tests under tests/acceptance. The app is static: web/index.html and its JavaScript and CSS under web/."
+}

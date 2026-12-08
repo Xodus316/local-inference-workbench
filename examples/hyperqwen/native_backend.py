@@ -17,14 +17,14 @@ from native_transport import HyperQwenOpenCodeBridge
 from native_launch_profile import CONTEXT, IMAGE, MODEL, MODEL_DIR, PROFILE, REVISION, docker, write_json
 
 
-def _validated_pin(pin):
+def _validated_pin(pin, *, profile=PROFILE):
     if not isinstance(pin, dict):
         raise ValueError("Supply the prepared HyperQwen model manifest")
     supplied = deepcopy(pin)
     manifest = supplied.pop("model_manifest_sha256", None)
     if (set(supplied) != {"image", "upstream_revision", "model_root", "settings", "inventory"}
             or supplied["image"] != IMAGE or supplied["upstream_revision"] != REVISION
-            or supplied["model_root"] != MODEL_DIR or supplied["settings"] != PROFILE
+            or supplied["model_root"] != MODEL_DIR or supplied["settings"] != profile
             or not isinstance(supplied["inventory"], dict) or not supplied["inventory"]
             or hashlib.sha256(json.dumps(supplied, sort_keys=True).encode("utf-8")).hexdigest() != manifest):
         raise ValueError("HyperQwen requires the prepared manifest for the current launch profile")
@@ -92,6 +92,9 @@ class HyperQwenWholeBackend:
         write_json(self.directory / filename, value)
         return value
 
+    def _activation_details(self, cancel, deadline):
+        return {}
+
     def activate(self, cancel, deadline):
         """Start the same container and return its authenticated, checked identity."""
         with self._lock:
@@ -120,9 +123,11 @@ class HyperQwenWholeBackend:
                         if self._state().get("Status") != "running":
                             raise
                         cancel.wait(min(2, _remaining(cancel, deadline)))
+                details = self._activation_details(cancel, deadline)
                 _remaining(cancel, deadline)
                 self._receipt(f"activation-{self._epoch}.json", active=True,
-                              duration_seconds=round(time.monotonic() - started, 3), backend_identity=identity)
+                              duration_seconds=round(time.monotonic() - started, 3), backend_identity=identity,
+                              **details)
                 self._active = True
                 return identity
             except BaseException as error:
@@ -250,6 +255,7 @@ def checked_command(*args,env=None,timeout=60):
 class OwnedBackend(HyperQwenWholeBackend):
     """Never treats a timed-out create client as proof that Docker did nothing."""
     image, model, launch_profile = IMAGE, MODEL, PROFILE
+    context, key_env = CONTEXT, 'VLLM_API_KEY'
     mounts, start_command, shm_size = (MODELS_MOUNT, CACHE_MOUNT), ('single',), '1g'
 
     def _make_bridge(self, *args, **kwargs):
@@ -281,7 +287,7 @@ class OwnedBackend(HyperQwenWholeBackend):
             raise ValueError('Exact-name inspection returned an invalid inventory')
         raw=values[0];config=raw.get('Config') or {}
         state={key:(raw.get('State') or {}).get(key) for key in
-               ('Status','Running','Paused','Restarting','Dead','Pid','ExitCode','Error')}
+               ('Status','Running','Paused','Restarting','Dead','Pid','ExitCode','Error','StartedAt')}
         observed={'container_id':raw.get('Id'),'name':raw.get('Name'),
             'image_id':raw.get('Image'),'image_reference':config.get('Image'),
             'ownership_label':(config.get('Labels') or {}).get(OWNER_LABEL),'state':state}
@@ -337,8 +343,8 @@ class OwnedBackend(HyperQwenWholeBackend):
                 owner=checked_command('create','--pull','never','--name',name,'--label',OWNER_LABEL+'='+nonce,
                     '--gpus','device=0','--shm-size',self.shm_size,'-p',f'127.0.0.1:{self.port}:{self.port}',
                     *[item for mount in self.mounts for item in ('--mount',mount)],
-                    '-e','VLLM_API_KEY',*settings,self.image,*self.start_command,
-                    env={**os.environ,'VLLM_API_KEY':key},timeout=create_remaining)
+                    '-e',self.key_env,*settings,self.image,*self.start_command,
+                    env={**os.environ,self.key_env:key},timeout=create_remaining)
                 if re.fullmatch('[a-f0-9]{64}',owner) is None:
                     raise ValueError('Docker did not return the exact created container ID')
                 phase='ownership-inspection'
@@ -351,7 +357,7 @@ class OwnedBackend(HyperQwenWholeBackend):
                 if not _stopped(observed['state']) or observed['state']['Status']!='created':
                     raise ValueError('The owned backend must begin stopped')
                 phase='bridge-open'
-                self.bridge=self._make_bridge(f'http://127.0.0.1:{self.port}',key,model=self.model,context=CONTEXT,
+                self.bridge=self._make_bridge(f'http://127.0.0.1:{self.port}',key,model=self.model,context=self.context,
                     directory=self.directory/'requests',backend_identity=self.pin)
                 self.bridge.__enter__();self._bridge_open=True
                 return self

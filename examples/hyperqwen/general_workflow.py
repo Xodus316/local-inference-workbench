@@ -25,6 +25,12 @@ from role_routes import validate_opencode_routes
 
 
 def load(path):return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+def legacy_config(value):
+    value = deepcopy(value)
+    settings = value.get("build", {}).get("general_coding")
+    if isinstance(settings, dict):
+        settings.setdefault("policy", "general-coding-v1")
+    return Config.model_validate(value)
 def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def save(path,value):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
@@ -113,7 +119,7 @@ def prepare(data,config_path,request_path,pin_path,executable,*,from_data=None,s
     if data.exists():raise ValueError('Use a new data directory for a fresh General workflow')
     paths=[Path(p).resolve(strict=True) for p in (config_path,request_path,pin_path,executable)]
     config_path,request_path,pin_path,executable=paths
-    config=Config.model_validate(load(config_path));pin=load(pin_path)
+    config=legacy_config(load(config_path));pin=load(pin_path)
     if config.build.general_coding is None:raise ValueError('Enable build.general_coding explicitly')
     bindings=native.profile(pin,executable,source_bytes=config.build.general_coding.source_bytes,
                             planner_documentation=True)
@@ -172,7 +178,7 @@ def validate_launch(data,expected):
 def run(data,expected,*,resume=False,execute=False):
     if not execute:raise ValueError('Starting inference requires explicit --execute')
     data=Path(data).resolve();manifest,bundle=validate_launch(data,expected)
-    config=Config.model_validate(manifest['config']);pin=manifest['pin'];executable=Path(manifest['opencode'])
+    config=legacy_config(manifest['config']);pin=manifest['pin'];executable=Path(manifest['opencode'])
     with closing(Store(data/'state',config.storage_bytes)) as store:
         row=store.get(manifest['run_id'])
         if row['digest']!=manifest['approval_digest'] or row['status'] not in ({'paused','interrupted'} if resume else {'prepared'}):
@@ -250,4 +256,16 @@ def main():
     else:run(args.data,args.manifest_sha256,resume=args.action=='resume',execute=args.execute)
 
 
-if __name__=='__main__':main()
+if __name__ == "__main__":
+    # Previously prepared manifests remain bound to their original engine and audit.
+    compatibility = argparse.ArgumentParser(add_help=False)
+    compatibility.add_argument("--data", type=Path)
+    compatibility.add_argument("--legacy", action="store_true")
+    routing, rest = compatibility.parse_known_args()
+    if routing.legacy or (routing.data and (routing.data / "general-manifest.json").is_file()):
+        if routing.legacy:
+            sys.argv.remove("--legacy")
+        main()
+    else:
+        from agentic_build.general_cli import main as general_main
+        raise SystemExit(general_main())

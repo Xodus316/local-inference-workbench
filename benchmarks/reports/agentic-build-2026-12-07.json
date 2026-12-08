@@ -1,0 +1,367 @@
+{
+  "runs": [
+    {
+      "task": "bug",
+      "baseline": {
+        "inputs": {
+          "seed_sha256": "1becd627bd7adea6c43239a83dc7e610c62392ba1a18cfafd38a089d324b222b",
+          "prompt_sha256": "fd6d228ae622b66911db0b16dfad66a96ef5119d94c59c7e5f8b6ca58c8d191a",
+          "checks_sha256": "2c65a324faa423e621ab773a56b8572515e32d29479207feefd671990e00be8e",
+          "config_sha256": "8b89774e479c0bfdad2211bc91acc9b3e78190e4ad180ec550066f1213a2ffb7",
+          "image": "sha256:80471dbf09de10dac8b4594bcc204a7c65dd4ffdd1c635c2fa026957206b9e38"
+        },
+        "pin": "6b499e2e09536498a0c091d55eb63889defae820438d5c1e375bb2f0e66132e3",
+        "status": "completed",
+        "verified": true,
+        "elapsed_minutes": 37.07,
+        "external": {
+          "passed": true,
+          "returncode": 0,
+          "detail": ""
+        },
+        "first_build_and_dev_minutes": 24.11,
+        "acceptance": {
+          "passed": true,
+          "tests": 17,
+          "failing": [],
+          "suite_unchanged": true
+        },
+        "reason": null,
+        "model_sessions": 5,
+        "stage_seconds_including_model_loading": {
+          "plan": 398.5,
+          "plan_check": 650.07,
+          "implement": 398.25,
+          "tester": 488.36,
+          "acceptance": 1.89,
+          "review": 282.96,
+          "final": 1.78
+        },
+        "model_activation_minutes": 9.9,
+        "cleanup_error": null
+      },
+      "updated": {
+        "inputs": {
+          "seed_sha256": "1becd627bd7adea6c43239a83dc7e610c62392ba1a18cfafd38a089d324b222b",
+          "prompt_sha256": "fd6d228ae622b66911db0b16dfad66a96ef5119d94c59c7e5f8b6ca58c8d191a",
+          "checks_sha256": "2c65a324faa423e621ab773a56b8572515e32d29479207feefd671990e00be8e",
+          "config_sha256": "8b89774e479c0bfdad2211bc91acc9b3e78190e4ad180ec550066f1213a2ffb7",
+          "image": "sha256:80471dbf09de10dac8b4594bcc204a7c65dd4ffdd1c635c2fa026957206b9e38"
+        },
+        "pin": "6b499e2e09536498a0c091d55eb63889defae820438d5c1e375bb2f0e66132e3",
+        "status": "completed",
+        "verified": true,
+        "elapsed_minutes": 42.08,
+        "external": {
+          "passed": true,
+          "returncode": 0,
+          "detail": ""
+        },
+        "first_build_and_dev_minutes": 10.8,
+        "acceptance": {
+          "passed": true,
+          "tests": 14,
+          "failing": [],
+          "suite_unchanged": true
+        },
+        "reason": null,
+        "model_sessions": 8,
+        "stage_seconds_including_model_loading": {
+          "plan": 150.05,
+          "plan_check": 127.75,
+          "implement": 370.06,
+          "tester": 1684.23,
+          "acceptance": 2.55,
+          "review": 185.13,
+          "final": 2.02
+        },
+        "model_activation_minutes": 10.61,
+        "cleanup_error": null
+      },
+      "verified_speedup": 0.88
+    },
+    {
+      "task": "feature",
+      "baseline": {
+        "inputs": {
+          "seed_sha256": "40da622d7e80fca4b639a0d16072e8135565842184a260ee8ad291ba9e182087",
+          "prompt_sha256": "e774946ab23c7ae8f4b6035e173ef8e41773454b0e4c45328a3bdf1201cae7be",
+          "checks_sha256": "a3b84c1b1f1595c082094de6a55751fb0f6ad82bc52c3c0c949f0d4f1fc7c1f4",
+          "config_sha256": "8b89774e479c0bfdad2211bc91acc9b3e78190e4ad180ec550066f1213a2ffb7",
+          "image": "sha256:80471dbf09de10dac8b4594bcc204a7c65dd4ffdd1c635c2fa026957206b9e38"
+        },
+        "pin": "6b499e2e09536498a0c091d55eb63889defae820438d5c1e375bb2f0e66132e3",
+        "status": "completed",
+        "verified": true,
+        "elapsed_minutes": 32.29,
+        "external": {
+          "passed": true,
+          "returncode": 0,
+          "detail": ""
+        },
+        "first_build_and_dev_minutes": 18.26,
+        "acceptance": {
+          "passed": true,
+          "tests": 9,
+          "failing": [],
+          "suite_unchanged": true
+        },
+        "reason": null,
+        "model_sessions": 5,
+        "stage_seconds_including_model_loading": {
+          "plan": 336.6,
+          "plan_check": 301.9,
+          "implement": 457.12,
+          "tester": 476.52,
+          "acceptance": 1.83,
+          "review": 359.18,
+          "final": 2.01
+        },
+        "model_activation_minutes": 9.64,
+        "cleanup_error": null
+      },
+      "updated": {
+        "inputs": {
+          "seed_sha256": "40da622d7e80fca4b639a0d16072e8135565842184a260ee8ad291ba9e182087",
+          "prompt_sha256": "e774946ab23c7ae8f4b6035e173ef8e41773454b0e4c45328a3bdf1201cae7be",
+          "checks_sha256": "a3b84c1b1f1595c082094de6a55751fb0f6ad82bc52c3c0c949f0d4f1fc7c1f4",
+          "config_sha256": "8b89774e479c0bfdad2211bc91acc9b3e78190e4ad180ec550066f1213a2ffb7",
+          "image": "sha256:80471dbf09de10dac8b4594bcc204a7c65dd4ffdd1c635c2fa026957206b9e38"
+        },
+        "pin": "6b499e2e09536498a0c091d55eb63889defae820438d5c1e375bb2f0e66132e3",
+        "status": "completed",
+        "verified": true,
+        "elapsed_minutes": 62.23,
+        "external": {
+          "passed": true,
+          "returncode": 0,
+          "detail": ""
+        },
+        "first_build_and_dev_minutes": 11.01,
+        "acceptance": {
+          "passed": true,
+          "tests": 18,
+          "failing": [],
+          "suite_unchanged": true
+        },
+        "reason": null,
+        "model_sessions": 10,
+        "stage_seconds_including_model_loading": {
+          "plan": 166.76,
+          "plan_check": 131.96,
+          "implement": 361.95,
+          "tester": 2872.38,
+          "acceptance": 2.17,
+          "review": 192.58,
+          "final": 1.86
+        },
+        "model_activation_minutes": 10.32,
+        "cleanup_error": null
+      },
+      "verified_speedup": 0.52
+    },
+    {
+      "task": "refactor",
+      "baseline": {
+        "inputs": {
+          "seed_sha256": "450b54b792c65950518ae508e1c748333610bbba6e979f7d20c3594a6938e4d2",
+          "prompt_sha256": "0dd4f0d226523bb7c2d8e03ca45f6e2dcaa6e100fe875c55d0cb7fdb4d6b0efd",
+          "checks_sha256": "7db6893bb964f667347061cc013752c5d13983c9ff964e546e6224fb929fa44a",
+          "config_sha256": "8b89774e479c0bfdad2211bc91acc9b3e78190e4ad180ec550066f1213a2ffb7",
+          "image": "sha256:80471dbf09de10dac8b4594bcc204a7c65dd4ffdd1c635c2fa026957206b9e38"
+        },
+        "pin": "6b499e2e09536498a0c091d55eb63889defae820438d5c1e375bb2f0e66132e3",
+        "status": "completed",
+        "verified": true,
+        "elapsed_minutes": 51.54,
+        "external": {
+          "passed": true,
+          "returncode": 0,
+          "detail": ""
+        },
+        "first_build_and_dev_minutes": 15.9,
+        "acceptance": {
+          "passed": true,
+          "tests": 8,
+          "failing": [],
+          "suite_unchanged": true
+        },
+        "reason": null,
+        "model_sessions": 6,
+        "stage_seconds_including_model_loading": {
+          "plan": 417.5,
+          "plan_check": 280.21,
+          "implement": 256.44,
+          "tester": 1768.78,
+          "acceptance": 1.96,
+          "review": 363.05,
+          "final": 1.95
+        },
+        "model_activation_minutes": 9.42,
+        "cleanup_error": null
+      },
+      "updated": {
+        "inputs": {
+          "seed_sha256": "450b54b792c65950518ae508e1c748333610bbba6e979f7d20c3594a6938e4d2",
+          "prompt_sha256": "0dd4f0d226523bb7c2d8e03ca45f6e2dcaa6e100fe875c55d0cb7fdb4d6b0efd",
+          "checks_sha256": "7db6893bb964f667347061cc013752c5d13983c9ff964e546e6224fb929fa44a",
+          "config_sha256": "8b89774e479c0bfdad2211bc91acc9b3e78190e4ad180ec550066f1213a2ffb7",
+          "image": "sha256:80471dbf09de10dac8b4594bcc204a7c65dd4ffdd1c635c2fa026957206b9e38"
+        },
+        "pin": "6b499e2e09536498a0c091d55eb63889defae820438d5c1e375bb2f0e66132e3",
+        "status": "completed",
+        "verified": true,
+        "elapsed_minutes": 32.84,
+        "external": {
+          "passed": true,
+          "returncode": 0,
+          "detail": ""
+        },
+        "first_build_and_dev_minutes": 17.28,
+        "acceptance": {
+          "passed": true,
+          "tests": 32,
+          "failing": [],
+          "suite_unchanged": true
+        },
+        "reason": null,
+        "model_sessions": 8,
+        "stage_seconds_including_model_loading": {
+          "plan": 155.68,
+          "plan_check": 183.96,
+          "implement": 697.34,
+          "tester": 748.35,
+          "acceptance": 2.03,
+          "review": 179.03,
+          "final": 1.93
+        },
+        "model_activation_minutes": 9.33,
+        "cleanup_error": null
+      },
+      "verified_speedup": 1.57
+    }
+  ],
+  "feature_checkpoint_replay": {
+    "checkpoint": "a185163f2185fda26bbb90ede406e3365df2c9be",
+    "prior_tests": 11,
+    "remaining": [
+      "AC-4",
+      "AC-5"
+    ],
+    "model_pin": "6b499e2e09536498a0c091d55eb63889defae820438d5c1e375bb2f0e66132e3",
+    "author_seconds_including_load": 162.34,
+    "suite_qualified": true,
+    "prior_files_unchanged": true,
+    "prior_tests_discovered": true,
+    "build_and_dev": true,
+    "build_feedback": "",
+    "acceptance_command_ok": true,
+    "acceptance_tests": 19,
+    "acceptance_failures": 0,
+    "skipped": 0,
+    "verified": true,
+    "elapsed_seconds": 166.66
+  },
+  "bug_test_draft_replay": {
+    "input_sha256": "5f91fcc38ba9235bf26b5e0f2eb81bf2e7fb8f05ef8d396562eec305b9e399c5",
+    "criteria": [
+      "AC-1",
+      "AC-2",
+      "AC-3"
+    ],
+    "empty": {
+      "discovered": 9,
+      "exit": 1,
+      "failure": 0,
+      "error": 9,
+      "skipped": 0
+    },
+    "implemented": {
+      "discovered": 9,
+      "exit": 0,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0
+    },
+    "original_bug": {
+      "discovered": 9,
+      "exit": 1,
+      "failure": 6,
+      "error": 0,
+      "skipped": 0
+    }
+  },
+  "refactor_test_draft_replay": {
+    "input_sha256": "a7feedcc85c1d4b6538d2ae2b0a69c678b943ed85c45aaf4de09654fc6c8ae8e",
+    "criteria": [
+      "AC-1",
+      "AC-2",
+      "AC-3"
+    ],
+    "empty": {
+      "discovered": 15,
+      "exit": 1,
+      "failure": 0,
+      "error": 15,
+      "skipped": 0
+    },
+    "implemented": {
+      "discovered": 15,
+      "exit": 0,
+      "failure": 0,
+      "error": 0,
+      "skipped": 0
+    }
+  },
+  "starship_final_replay": {
+    "checkpoint": "continuation-07",
+    "commit": "14d2dc94eaa0dc4293fba051ba4451adeae672eb",
+    "verified_utc": "20261208T021241Z",
+    "status": "completed",
+    "reason": null,
+    "empty_project_control_passed": true,
+    "acceptance_hash": "b469a8ae62b260444dc7247ca794754de510a44bd8fc5c7dbb5774a9ccd9c46e",
+    "gates": {
+      "own_gates": {
+        "passed": true,
+        "detail": ""
+      },
+      "acceptance": {
+        "passed": true,
+        "tests": 15,
+        "failing": [],
+        "suite_unchanged": true
+      },
+      "lint": {
+        "passed": true
+      }
+    },
+    "developer_tests": 4,
+    "review": "inherited completed Seal2 review",
+    "blocking_findings": 0,
+    "minor_findings": 8,
+    "configured_linters": [],
+    "seconds": 195.59
+  },
+  "starship_held_out": {
+    "commit": "14d2dc94eaa0dc4293fba051ba4451adeae672eb",
+    "image": "sha256:479117f17eb3883cad34172fc219b0ccd02047de2801c6ab75f4afd76c81f35a",
+    "exit_code": 0,
+    "result": {
+      "cases": [
+        {
+          "name": "visible-play-area",
+          "status": "passed"
+        },
+        {
+          "name": "simulation-advances",
+          "status": "passed"
+        },
+        {
+          "name": "course-input-keeps-game-running",
+          "status": "passed"
+        }
+      ]
+    }
+  }
+}

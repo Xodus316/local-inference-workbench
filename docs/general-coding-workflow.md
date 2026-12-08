@@ -1,152 +1,55 @@
-# General coding workflow
+# General coding with Agentic Build
 
-General uses the shared engine developed in the Commerce and browser Snake trials.
-It is an explicit configuration of the ordinary Build API. There are no Commerce
-or Snake branches in the runner: project-specific capabilities, references and
-verification profiles are supplied as approved configuration.
+General coding uses Agentic Build for new projects. The planner writes observable acceptance criteria, the plan checker reviews them, and the implementer writes the application and developer tests. An independent model authors acceptance tests against the public specification. The host qualifies those tests against an empty project, freezes their contents, and runs them against the implementation. Repair, dispute arbitration, code review and final verification use the same run directory and Git history.
 
-Enable it in the operator's existing configuration:
+## Run from the command line
+
+Install the repository with `python -m pip install .`. Provision Git, Docker, the Linux OpenCode executable, and the models in your project profile. Copy one of the example profiles and set its sandbox image, executable path, build command, developer tests and acceptance command for your project. The acceptance command writes JUnit XML to `{junit}`. Pick an agent image that excludes private evaluators. [Example profiles](../agentic_build/examples/) · [Model and sandbox setup](../agentic_build/README.md)
+
+```powershell
+general-coding start --config project.agentic.json --run runs/example --prompt-file brief.txt --general-lineup state/general-lineup-pin.json
+general-coding status --run runs/example
+general-coding resume --run runs/example
+```
+
+The optional lineup flag reads the installed deployment pin and verifies the model identities. Omitting it uses the models and roles in the project profile. The sandbox and gate commands come from that profile in both cases. Use `general-coding approve --run runs/example` if the profile requires approval of the plan. The application is in `runs/example/workspace`. The machine-readable verdict and human-readable report are in `report.json` and `report.md` at the run root.
+
+For a prepare/approve split, the existing General launcher takes the same project profile or the Workbench service configuration described below. The request JSON contains `mode` set to `build`, a `prompt`, and optionally `sources`. Preparation prints a manifest hash. Starting inference requires that hash and the execute flag.
+
+```powershell
+python examples/hyperqwen/general_workflow.py prepare --data runs/trial --config project.agentic.json --request request.json --pin state/general-lineup-pin.json
+python examples/hyperqwen/general_workflow.py start --data runs/trial --manifest-sha256 <printed-hash> --execute
+```
+
+## Workbench service and desktop
+
+Enable General in the service configuration and submit a normal Build request from the UI, `Runtime.prepare`, or `POST /api/runs`. Use absolute paths in a service configuration. The following fragment selects the pinned models. A deployment with its own model endpoints can omit `lineup_pin`.
 
 ```json
 {
   "build": {
     "enabled": true,
-    "offline_project_enabled": true,
-    "general_coding": {"policy": "general-coding-v1"}
+    "general_coding": {
+      "policy": "agentic-build-v1",
+      "workflow_config": "/path/to/project.agentic.json",
+      "lineup_pin": "/path/to/state/general-lineup-pin.json"
+    }
   }
 }
 ```
 
-This fragment is not a complete deployment. Configure a preinstalled verifier
-image, `project_environment`, trusted `reference_project`, resource limits and model
-roles as described in [whole-project builds](whole-project-builds.md). Same-model
-roles require `allow_shared_test_author` and manifest-bound isolated sessions. The
-pinned OpenCode integration provides those identities for all five roles.
+Preparation freezes the prompt, attachments, role profiles, project commands and installed agent image ID in the approval. The normal approval starts the run. Pauses take effect at a checkpoint. The result identifies the workspace and includes the final report and downloadable text files. Binary files and large outputs remain in the workspace. Set the service run timeout to accommodate the project. The engine also enforces the project profile's wall-clock and stage limits.
 
-With General enabled, `Runtime.prepare({"mode":"build","prompt":brief})` and
-`POST /api/runs` prepare a fresh reviewed whole-project build. Preparation does not
-approve it or start inference. Explicit conflicting profiles and per-request
-whole-project policy overrides are rejected. Ordinary configurations without
-`build.general_coding` keep their existing behavior and approval identities.
+For a new deployment, `"general_coding": {}` selects Agentic Build with the bundled Python example profile. Configure the profile for the project's language and installed models before running. Existing approved General v1 runs retain their original engine. When migrating an operator configuration, select `agentic-build-v1`, move the project checks into the Agentic profile, and prepare a new run. A separately provisioned trusted browser or reference evaluator can also be run against the final commit, as in the Starship trial. [Historical General v1 configuration and replay](general-coding-v1.md)
 
-## Shared behavior
+## Models used in the December trials
 
-1. Plan a complete canonical file inventory, then implement it from an empty seed.
-2. Run declared compiler checkpoints and bounded source-grounded repairs.
-3. Author smoke tests and qualify them against the reference before repairing the
-   candidate from their failures.
-4. Author independent tests from the public contract. Correct syntax, fixtures and
-   reference failures using anchored edits with per-edit evidence IDs. Preserve
-   case identities, assertions, coverage and previously passing methods.
-5. Run the frozen suite, optional supplemental gates, candidate source checks and
-   configured verification profiles. Repair only with settled, source-bound evidence.
-6. Review all source, run final smoke and acceptance, then verify delivery hashes.
+| Step | Model |
+|---|---|
+| Plan and independent acceptance tests | HyperQwen, medium |
+| Plan check and test disputes | Gemma 31B IQ4_XS, medium |
+| Implementation and developer tests | HyperInkling, high |
+| Repair, repeated-failure diagnosis and code review | Qwen4 on Seal2, high |
+| Build, test execution, suite integrity and final verdict | Host commands |
 
-All stages share agent consultation, explicit fix requests, complete failure
-feedback, no-progress/repeat guards and checkpoint accounting. Rejected candidate
-diagnostics remain bound to their candidate source; they never earn acceptance
-credit. Unavailable verifier evidence is a gate failure, not permission to rewrite
-tests. Diagnostics use the complete approved verifier instead of importing its
-private Python implementation. Settled malformed patches may return through their
-original validator; unknown execution is a hard barrier.
-
-General defaults to the explicit **16 output corrections / 16 ordinary test-defect
-repairs / 16 coordinated validations** grant. These are finite, separate from
-application and compiler bounds. `"recovery":"legacy"` explicitly selects the
-older ceilings for a new approval. No old approval is upgraded or refunded.
-
-OpenCode with automatic compaction is required for the planner, implementer, test
-author, repairer and reviewer by default. The integration example validates the
-complete deployment routes as well as the core workflow bindings.
-
-## Project capabilities are data
-
-| Configuration | Java/API Commerce application | Browser-only Snake application |
-| --- | --- | --- |
-| `build.image` | Provisioned Java/Node/database verifier | Provisioned Chromium/Node verifier |
-| `build.project_environment` | API URL contract, backend/frontend compiler checks | Static frontend URL, JavaScript and browser checks |
-| `build.reference_project` | Private correct API/frontend implementation | Private correct static implementation |
-| `build.verification_profiles` | Declared production DOM and API restart checks | Declared mobile browser viewport |
-| `build.general_coding.dependency_reference` | Optional pinned dependency signatures | Omitted unless needed |
-| `build.general_coding.java_api_probe` | Optional approved image-cache/JDK API probe | Omitted |
-| `build.general_coding.frontend_diagnostics` | Optional pinned TypeScript diagnostics | Omitted |
-| `build.general_coding.supplemental_suite` | Optional previously qualified evaluator | Omitted unless supplied |
-| `build.general_coding.candidate_source_contract` | Optional existing Commerce packaging policy | Omitted |
-
-Optional policies retain their existing strict validators, image/source bindings
-and qualification requirements. Enabling General does not infer installed tools,
-invent a verifier, copy a previous application or enable Java checks for a browser
-project. Trusted reference source remains outside model prompts and delivery.
-
-## Reusable pinned OpenCode runner
-
-The General runner lets its planner consult current public documentation before
-drafting a plan. HyperQwen can skip lookup or request up to two Exa searches for
-public libraries, versions or APIs. Workbench sends only the selected queries
-and supplies the planner with source URLs, retrieval times and excerpts. The
-planner can flag uncertainty when a lookup fails. Plan corrections reuse the
-same evidence. Search requests and responses are journaled in the private run
-directory so resuming a settled lookup does not repeat it.
-
-Use the same commands for either project's configuration. The request file is a
-JSON object containing `mode: "build"` and the prompt. Configuration, deployment
-pin, OpenCode executable and verifier must already be provisioned locally.
-
-```powershell
-python examples/hyperqwen/general_workflow.py prepare --data runs/new-project --config config.local.json --request request.json --pin backend-pin.json --opencode C:/path/to/opencode.exe
-```
-
-Preparation freezes the normal Build approval, all role identities, source hashes
-and input hashes. It creates a private `general-manifest.json` and prints its
-SHA-256. No backend container or model call is started by preparation.
-
-Inspect the prepared approval and use its exact manifest hash to start:
-
-```powershell
-python examples/hyperqwen/general_workflow.py start --data runs/new-project --manifest-sha256 HASH_FROM_PREPARE --execute
-```
-
-The runner owns one backend lease, observes the workflow through its terminal
-state, waits through `pausing`, closes the runtime before the backend, and exports
-accepted files only after source identities and backend cleanup are verified.
-`progress.json`, `terminal.json`, `outcome.json` and `delivery.json` are local
-evidence; do not publish raw private manifests or journals.
-
-After a clean pause and computer restart, use the unchanged approval:
-
-```powershell
-python examples/hyperqwen/general_workflow.py resume --data runs/new-project --manifest-sha256 HASH_FROM_PREPARE --execute
-```
-
-[Pause controls](workflow-pause.md) and settled checkpoints preserve completed
-steps and costs. Changed code, inputs or unknown native/sandbox execution prevent
-resume. A failed workflow requiring code changes needs a separately approved
-checkpoint continuation; `resume` does not silently relaunch failed work.
-
-For a settled failure during smoke-test reference qualification, prepare a new
-approval with `--from-data runs/failed-project --source-manifest-sha256 OLD_HASH`
-added to the ordinary `prepare` command, using a new `--data` directory. This
-re-audits the frozen source runtime, retains the exact plan, application, smoke
-suite and spent counters, and binds the latest checkpoint and historical receipts
-into the new manifest. It grants no acceptance credit and refunds no budgets.
-Other failure phases continue to use their existing explicit checkpoint packers.
-
-Audit the terminal evidence and exact owned-resource cleanup with the same tool
-for either project:
-
-```powershell
-python examples/hyperqwen/general_audit.py --data runs/new-project --manifest-sha256 HASH_FROM_PREPARE
-```
-
-The [Commerce](commerce-end-to-end-completion-2026-11-18.md) and
-[Snake](snake-end-to-end-2026-11-25.md) reports describe earlier experiments. Their
-successes are not a claim that a new fresh General trial has already passed.
-
-The first fresh General Snake trial stopped at smoke qualification after 17m.
-The verifier supplied an incomplete structured failure inventory alongside a
-complete hash-bound unittest log. Recovery initially refused the fuller evidence
-and offered no repair capability. The shared parser now recovers exact failures
-from that complete log, rejects contradictory identities or altered bytes, and
-routes the recovered cases through the existing reference repair coordinator.
-See the [integration report](../benchmarks/reports/general-coding-integration-2026-11-26.json)
-for controls and the continuation outcome.
+The speed trials measured the engine before the follow-up test-author fix. A separate live replay measured the fix at the feature checkpoint. [Results and limitations](agentic-build-results-2026-12-07.md)

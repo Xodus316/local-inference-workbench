@@ -1,5 +1,7 @@
 # General coding test summary through December 6, 2026
 
+On December 7, Agentic Build became the General coding engine. The model-selection results below describe the earlier trials. [December 7 workflow and gameplay results](agentic-build-results-2026-12-07.md)
+
 The seven-stage Snake and Commerce comparison found the clearest cross-project gains in plan checking and repair. Gemma 31B IQ4_XS made 24/27 correct plan-checking decisions with zero false blockers. Qwen4-opt fixed 24/27 Commerce defects. In the subsequent six-draw Commerce pilot, Qwen4 on Seppia Seal2 fixed 5/5 selected defects against Qwen4-opt’s 4/5, including a smoke failure every finalist had missed. No independent-test author qualified on either project. [Final rankings, closest runners-up and throughput for every stage](model-selection-results-2026-12-06.md)
 
 ## Fixtures, controls and backend qualification

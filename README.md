@@ -37,9 +37,9 @@ The fresh browser Snake project completed on November 25 after four orchestrator
 
 ## Workflows
 
-The opt-in [General coding workflow](docs/general-coding-workflow.md) combines the
-Commerce and Snake recovery, checkpoint, verification and delivery behavior behind
-the normal Build API, with project tooling supplied as configuration.
+General coding now runs Agentic Build. It checkpoints implementation and independent tests, routes disputed failures to an arbiter, and runs the final checks on a frozen Git revision. The Workbench Build API and the `general-coding` command use the same engine. [Setup and migration](docs/general-coding-workflow.md)
+
+All six December 7 benchmark runs passed the held-out checks. The updated workflow finished the refactor 36% faster and took 13% longer across all three tasks. Starship passed its automated checks and placed fourth in the operator's gameplay ranking. [Benchmark, checkpoint replay and playtest results](docs/agentic-build-results-2026-12-07.md)
 
 See [model choices by role](#model-choices-by-role) for the lineup and benchmark scores.
 

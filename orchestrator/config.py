@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, field_validator, model_serializer, model_validator
 from .schemas import Record
 from .project_environment import ProjectEnvironment
-from .general_coding import GeneralCodingConfig
+from .general_coding import AgenticCodingConfig, GeneralCodingConfig
 
 DEFAULT_ROLES = {
     "fast_primary": "gemma4:12b",
@@ -110,7 +110,7 @@ class LlamaCppIdentity(Record):
     cache_type_v: Literal["f16", "q8_0", "q4_0"] = "f16"
     context_shift: Literal[False] = False
     speculative_mode: Literal["none"] = "none"
-    memory_mode: Literal["cpu_experts_ram", "partial_cpu_gpu_experts"]
+    memory_mode: Literal["cpu_experts_ram", "partial_cpu_gpu_experts", "fully_gpu"]
     server_output_tokens: Literal[-1] = -1
     native_attempts_observable: bool = False
     approximation_switches: dict[str, bool | int | float | str] = Field(default_factory=dict, max_length=40)
@@ -178,7 +178,7 @@ class RagConfig(Record):
 class BuildConfig(Record):
     enabled: bool = True
     offline_project_enabled: bool = False
-    general_coding: GeneralCodingConfig | None = None
+    general_coding: AgenticCodingConfig | GeneralCodingConfig | None = None
     allow_shared_test_author: bool = False
     project_environment: ProjectEnvironment | None = None
     # Harness-only directory with a known-good implementation of the offline project

@@ -338,7 +338,7 @@ class OpenCodeProjectWorker(OpenCodeWorker):
                 env = self._project_environment(state, settings, editable, system, schema,
                                                 tool_policy=tool_policy, empty_worktree=not original)
                 subprocess.run([git, "init", "--quiet", "--template="], cwd=root, env=env,
-                               check=True, timeout=15, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                               check=True, timeout=15, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 fingerprint = _worktree_fingerprint(root) if schema is not None else None
                 if cancel.is_set() or time.monotonic() >= deadline:
                     raise InterruptedError("OpenCode request expired before dispatch")

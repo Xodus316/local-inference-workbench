@@ -365,7 +365,8 @@
       internetSearch = status.internet_search || null;
       localSearch = status.local_search || null;
       generalCoding = status.general_coding_enabled === true;
-      el("mode").querySelector('option[value="build"]').textContent = generalCoding ? "General coding" : "Build a Python project";
+      el("mode").querySelector('option[value="build"]').textContent = status.general_coding_policy === "agentic-build-v1"
+        ? "General coding (Agentic Build)" : generalCoding ? "General coding (legacy)" : "Build a Python project";
       const checkedTests = Array.from(el("test-options").querySelectorAll("input:checked"), item => item.value);
       testNames = status.test_commands || [];
       el("test-options").replaceChildren();

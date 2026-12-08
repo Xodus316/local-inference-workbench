@@ -1,0 +1,930 @@
+"""The agentic build loop.
+
+plan -> plan_check -> implement -> tester -> acceptance <-> repair (-> arbitrate -> tester)
+-> review -> fix -> acceptance ... -> final
+
+LangGraph routes between steps; every step reads and writes one JSON state
+file and ends in a git commit. Agents edit code and tests with tools; the host
+enforces who may write where, runs every gate itself and measures progress by
+failing acceptance tests, never by what a model says. Documents and verdicts
+(SPEC.md, plan check, review, rulings) are the session's final reply, which
+the host saves and validates.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import shutil
+import time
+import traceback
+import uuid
+from pathlib import Path
+from typing import Callable, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from . import junit, outputs, prompts, work_units
+from .agents import OpenCodeAgent, SessionResult, Task
+from .config import Config
+from .models import GpuArbiter, ensure_network, make_servers
+from .runner import JUNIT, CommandResult, make as make_runner
+from .workspace import Workspace, matches
+
+STEPS = ("plan", "plan_check", "implement", "tester", "acceptance", "diagnose", "repair", "arbitrate", "review", "fix",
+         "final", "stop")
+TOOLS = Path(__file__).resolve().parent / "tools"
+MAX_DIFF = 200_000
+
+
+class GraphState(TypedDict):
+    data: dict
+
+
+MIN_CONTINUATION_SECONDS = 120  # Less time than this left in an attempt is not worth another session
+
+
+def ended_at_output_limit(result: SessionResult) -> bool:
+    """The session stopped because one turn used the whole output allowance (finish reason `length`)."""
+    return not result.ok and result.reason.endswith("length")
+
+
+class StepStopped(Exception):
+    """A step cannot continue for a reason that is the work's fault, not the machine's."""
+
+
+def new_state(prompt: str) -> dict:
+    return {"run_id": uuid.uuid4().hex, "prompt": prompt, "status": "created", "next": "plan", "resume_at": None,
+            "head": None, "scaffold": None, "criteria": [], "elapsed_seconds": 0.0, "session_seq": 0,
+            "counters": {k: 0 for k in ("plan", "implement", "tester_fix", "repair", "review", "fix", "output_fixes")},
+            "plan_issues": [], "plan_approved": False, "implement_feedback": None,
+            "tester_mode": "author", "tester_feedback": None, "rulings_to_fix": [],
+            "acceptance_hash": None, "acceptance_commit": None, "suite_size": 0,
+            "last_failing": [], "bugs": [], "best_failing": None, "no_progress_rounds": 0, "history": [],
+            "disputes": {}, "pending_disputes": [], "upheld": [], "open_findings": [], "minor_findings": [],
+            "scope_violations": [], "stop_reason": None, "error": None, "report": None}
+
+
+class Run:
+    def __init__(self, directory: str | Path, config: Config, *, agent=None, runner=None, servers=None,
+                 clock: Callable[[], float] = time.monotonic):
+        self.dir = Path(directory).resolve()
+        self.config = config
+        self.workspace = Workspace(self.dir / "workspace")
+        self.state_path = self.dir / "state.json"
+        self.clock = clock
+        self.group_red = None
+        self.checkpoint_guard = None
+        self.external_deadline = math.inf
+        self._step_deadline: float | None = None
+        self.state = json.loads(self.state_path.read_text(encoding="utf-8")) if self.state_path.exists() else None
+        run_id = self.state["run_id"] if self.state else "pending"
+        self.agent = agent or OpenCodeAgent(config, run_id)
+        self.runner = runner or make_runner(config.sandbox)
+        if config.general_lineup is not None and servers is None:
+            from .general_models import GeneralModels
+            self.arbiter = GeneralModels(config, self.dir, self.event)
+            return
+        if servers is None:
+            names = {getattr(config.roles, r) for r in ("planner", "plan_checker", "implementer", "tester",
+                                                        "repairer", "reviewer", "arbiter")}
+            servers = make_servers(config.models, names, run_id)
+        self.arbiter = GpuArbiter(servers, self.event)
+
+    # ----- lifecycle -------------------------------------------------------------------------------
+
+    @classmethod
+    def create(cls, directory: str | Path, config: Config, prompt: str, **kwargs) -> "Run":
+        directory = Path(directory).resolve()
+        if directory.exists():
+            raise FileExistsError(f"{directory} already exists; use resume")
+        directory.mkdir(parents=True)
+        (directory / "config.json").write_text(config.model_dump_json(indent=2), encoding="utf-8")
+        state = new_state(prompt)
+        state_path = directory / "state.json"
+        state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        run = cls(directory, config, **kwargs)
+        state["head"] = run.workspace.init()
+        run._install_tools()
+        run.state = state
+        run.save()
+        return run
+
+    def _install_tools(self):
+        target = self.workspace.agentic / "tools"
+        target.mkdir(parents=True, exist_ok=True)
+        for file in TOOLS.glob("*.py"):
+            shutil.copy2(file, target / file.name)
+
+    def save(self):
+        temporary = self.state_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self.state, indent=2), encoding="utf-8")
+        temporary.replace(self.state_path)
+
+    def event(self, kind: str, data: dict | None = None):
+        line = {"time": time.time(), "kind": kind, **(data or {})}
+        with (self.dir / "events.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(line, default=str) + "\n")
+
+    def approve_plan(self):
+        if self.state["status"] != "awaiting_approval":
+            raise ValueError("The plan is not waiting for approval")
+        self.state.update(plan_approved=True, status="paused", resume_at="implement")
+        self.event("plan_approved")
+        self.save()
+
+    def execute(self) -> dict:
+        state = self.state
+        if state["status"] == "awaiting_approval":
+            raise ValueError("Approve the plan first (approve command)")
+        if state["status"] in {"completed", "incomplete"}:
+            return state
+        if state["status"] in {"failed", "paused"} and state.get("resume_at"):
+            state["next"] = state["resume_at"]
+        state.update(status="running", resume_at=None, error=None)
+        self.save()
+        if self.config.sandbox.kind == "docker" and self.config.sandbox.must_not_exist:
+            found = self.runner.present(self.config.sandbox.must_not_exist, self.workspace.path)
+            self.event("sandbox_checked", {"must_not_exist": self.config.sandbox.must_not_exist, "present": found})
+            if found:
+                state.update(status="failed", resume_at=state["next"],
+                             error=f"The sandbox image contains paths agents must not see: {', '.join(found)}. "
+                                   "Use an image without them (see sandbox.must_not_exist), then resume.")
+                self.save()
+                return state
+        if self.config.sandbox.kind == "docker":
+            ensure_network(self.config.sandbox.agent_network)
+            for profile in self.config.models.values():
+                if profile.kind == "hyperqwen" and profile.hyperqwen.network:
+                    ensure_network(profile.hyperqwen.network)
+        graph = StateGraph(GraphState)
+        for name in STEPS:
+            graph.add_node(name, self._wrap(name))
+        routes = {**{n: n for n in STEPS}, END: END}
+        route = lambda value: value["data"]["next"] if value["data"]["next"] in STEPS else END
+        graph.add_conditional_edges(START, route, routes)
+        for name in STEPS:
+            graph.add_conditional_edges(name, route, routes)
+        try:
+            graph.compile().invoke({"data": state}, {"recursion_limit": 2000})
+        finally:
+            try:
+                self.arbiter.close()
+            except Exception as error:
+                self.event("model_cleanup_error", {"error": str(error)})
+                self.state["cleanup_error"] = str(error)
+                self.save()
+        return self.state
+
+    # ----- step wrapper ----------------------------------------------------------------------------
+
+    def _wrap(self, name: str):
+        def node(value: GraphState) -> GraphState:
+            state = self.state = value["data"]
+            if self.checkpoint_guard:
+                self.checkpoint_guard()
+            started = self.clock()
+            self._step_deadline = min(self.external_deadline,
+                                      started + self.config.limits.wall_clock_seconds - state["elapsed_seconds"])
+            if name not in {"final", "stop"} and state["elapsed_seconds"] >= self.config.limits.wall_clock_seconds:
+                state["stop_reason"] = f"Wall-clock limit of {self.config.limits.wall_clock_seconds} s reached"
+                name_to_run = "stop"
+            else:
+                name_to_run = name
+            self.workspace.reset(state["head"])
+            for folder in ("in", "out"):
+                shutil.rmtree(self.workspace.agentic / folder, ignore_errors=True)
+                (self.workspace.agentic / folder).mkdir(parents=True)
+            self.event("step_start", {"step": name_to_run})
+            try:
+                getattr(self, "step_" + name_to_run)(state)
+            except StepStopped as stopped:
+                state["stop_reason"] = str(stopped)
+                state["next"] = "stop"
+            except KeyboardInterrupt:
+                state.update(status="paused", resume_at=name_to_run, next="end")
+                self._settle(started)
+                raise
+            except Exception as error:  # Infrastructure or host bug: keep the step resumable
+                state.update(status="failed", resume_at=name_to_run, next="end",
+                             error=f"{type(error).__name__}: {error}")
+                self.event("step_failed", {"step": name_to_run, "error": state["error"],
+                                           "traceback": traceback.format_exc()[-4000:]})
+            self._settle(started)
+            return {"data": state}
+        return node
+
+    def _settle(self, started: float):
+        self._step_deadline = None
+        self.state["elapsed_seconds"] = round(self.state["elapsed_seconds"] + (self.clock() - started), 3)
+        self.state["head"] = self.workspace.head()
+        self.save()
+
+    # ----- helpers ---------------------------------------------------------------------------------
+
+    @property
+    def acceptance_dir(self) -> str:
+        return self.config.commands.acceptance_dir.strip("/")
+
+    @property
+    def shell(self) -> bool:
+        return self.config.sandbox.kind == "docker" or self.config.sandbox.allow_host_shell
+
+    def edit_scope(self, kind: str) -> tuple[dict, Callable[[str], bool]]:
+        acceptance = self.acceptance_dir
+        out = {".agentic/out/**": "allow"}
+        if kind == "planner":
+            return {"*": "deny", "SPEC.md": "allow", **out}, lambda p: p == "SPEC.md"
+        if kind == "tester":
+            return ({"*": "deny", f"{acceptance}/**": "allow", **out},
+                    lambda p: matches(p, acceptance))
+        if kind == "builder":
+            return ({"*": "allow", ".git/**": "deny", ".agentic/**": "deny", f"{acceptance}/**": "deny", **out},
+                    lambda p: not matches(p, acceptance) and p != "SPEC.md")
+        return {"*": "deny", **out}, lambda p: False  # read-only reviewers
+
+    def commit(self, state: dict, message: str) -> str:
+        state["head"] = self.workspace.commit(message)
+        self.event("commit", {"message": message, "sha": state["head"]})
+        return state["head"]
+
+    def session(self, state: dict, role: str, title: str, prompt: str, scope: str, *, bash: bool = False,
+                limit: int | None = None, reply_only=False) -> SessionResult:
+        name, profile = self.config.profile(role)
+        decision = role in {"planner", "plan_checker", "arbiter", "reviewer"} or title.startswith(("Fix done.json", "Recover saved repair summary", "Diagnose unchanged"))
+        if decision and not reply_only and self.config.agent.kind == "opencode":
+            # Leave headroom for the request, response and transport framing, including on small models.
+            budget = min(100_000, profile.context - profile.output_tokens - len(prompt.encode()) - 2048)
+            context = work_units.source_context(self, budget) if budget > 0 else None
+            if context is not None:
+                prompt += "\nComplete tracked text and host inputs for this decision:\n" + context
+                if role == "planner":
+                    prompt += "\nReturn the complete SPEC.md in Markdown now. Keep it proportional to the request."
+                reply_only = True
+                limit = min(limit or self.config.limits.verdict_seconds, self.config.limits.verdict_seconds)
+        endpoint = self.arbiter.ensure(name, role=role)
+        state["session_seq"] += 1
+        # A resumed step reruns with the sequence of its last checkpoint; never overwrite an earlier transcript
+        while (self.dir / "sessions" / f"{state['session_seq']:03d}-{role}.jsonl").exists():
+            state["session_seq"] += 1
+        edit, _ = self.edit_scope(scope)
+        timeout = self.config.limits.session_timeout_seconds
+        if role in ("implementer", "repairer") and self.config.limits.builder_session_seconds:
+            timeout = min(timeout, self.config.limits.builder_session_seconds)
+        if limit is not None:
+            timeout = min(timeout, max(1, int(limit)))
+        if self._step_deadline is not None:
+            remaining = math.ceil(self._step_deadline - self.clock())
+            if remaining <= 0:
+                self.stop(f"Wall-clock limit of {self.config.limits.wall_clock_seconds} s reached")
+            timeout = min(timeout, remaining)
+        task = Task(role=role, title=title, prompt=prompt, workspace=self.workspace.path, edit=edit,
+                    bash=bash and self.shell, timeout=timeout,
+                    steps=self.config.limits.session_steps, profile_name=name, profile=profile, endpoint=endpoint,
+                    transcript=self.dir / "sessions" / f"{state['session_seq']:03d}-{role}.jsonl",
+                    extra={"reply_only": reply_only})
+        if reply_only and self.config.general_lineup is not None:
+            result = self.arbiter.run_reply(task, self.agent)
+        else:
+            result = self.agent.run(task)
+        details = {"role": role, "model": name, "title": title, "ok": result.ok, "reason": result.reason,
+                   "steps": result.steps, "seconds": round(result.seconds, 1)}
+        if result.compactions:
+            details["compactions"] = result.compactions
+        if result.stopped_after_answer:
+            details["stopped_after_answer"] = True
+        if ended_at_output_limit(result):
+            details["ended_at_output_limit"] = True
+        self.event("session", details)
+        self.enforce_scope(state, role, scope)
+        return result
+
+    def enforce_scope(self, state: dict, role: str, scope: str):
+        _, allowed = self.edit_scope(scope)
+        changed = self.workspace.changed_paths(state["head"])
+        violations = [p for p in changed if not allowed(p)]
+        if violations:
+            self.workspace.restore(violations, state["head"])
+            state["scope_violations"].append({"role": role, "paths": violations[:50]})
+            self.event("scope_violation_reverted", {"role": role, "paths": violations[:50]})
+
+    def output(self, state: dict, role: str, name: str, result: SessionResult, task_prompt: str):
+        """The verdict in a session's final reply (or its .agentic/out file), with bounded retries.
+
+        A retry is a fresh session, so it gets the original task and its own
+        previous reply along with the reason the reply was rejected.
+        """
+        def rejection(error: outputs.OutputError, session: SessionResult) -> tuple[outputs.OutputError, bool]:
+            if not session.reply.strip() and "length" in session.reason:
+                return outputs.OutputError("The session reached its output-token limit before it gave an answer"), True
+            return error, False
+
+        try:
+            return outputs.read(self.workspace.path, name, result.reply, result.answers)
+        except outputs.OutputError as error:
+            (last, hit_limit), previous = rejection(error, result), result.reply
+        for _ in range(self.config.limits.output_fix_attempts):
+            state["counters"]["output_fixes"] = state["counters"].get("output_fixes", 0) + 1
+            self.event("output_rejected", {"role": role, "output": name, "error": str(last)[:600]})
+            repair_summary = role == "repairer" and name == "done.json"
+            if repair_summary:
+                # The read-only retry enforces its scope relative to HEAD. Preserve
+                # the preceding builder's scope-checked edits before it begins.
+                if self.workspace.changed_paths(state["head"]):
+                    self.commit(state, "Checkpoint repair before retrying its summary")
+                state["repair_awaiting_summary"] = state["head"]
+                self.save()
+            evidence_in_prompt = self.config.agent.browser_test_batches and (role == "arbiter" or repair_summary)
+            if self.config.agent.browser_checkpoint_recovery and role == "reviewer":
+                evidence_in_prompt = True
+            if evidence_in_prompt and repair_summary:
+                from .browser_test_author import repair_evidence
+                task_prompt = repair_evidence(self, state)
+            retry = self.session(state, role, f"Fix {name}",
+                                 prompts.fix_output(name, str(last), previous, task_prompt, hit_limit), "readonly",
+                                 reply_only=evidence_in_prompt, limit=600 if evidence_in_prompt else None)
+            try:
+                return outputs.read(self.workspace.path, name, retry.reply, retry.answers)
+            except outputs.OutputError as error:
+                (last, hit_limit), previous = rejection(error, retry), retry.reply
+        raise StepStopped(f"{role} did not produce a usable {name}: {last}")
+
+    def write_input(self, name: str, value) -> str:
+        path = self.workspace.agentic / "in" / name
+        path.write_text(value if isinstance(value, str) else json.dumps(value, indent=2), encoding="utf-8")
+        return f".agentic/in/{name}"
+
+    def run_command(self, command: str, cwd: Path | None = None) -> CommandResult:
+        for attempt in range(2):
+            started = self.clock()
+            result = self.runner.run(command, cwd or self.workspace.path, self.config.limits.command_timeout_seconds)
+            self.event("command", {"command": command, "exit_code": result.exit_code, "timed_out": result.timed_out,
+                                   "seconds": round(self.clock() - started, 3)})
+            # CLI launch failures must not be sent to a model as application bugs.
+            transport = (self.config.sandbox.kind == "docker" and result.exit_code in {1, 125} and
+                         re.search(r"(?im)^docker: (?:error response from daemon|cannot connect to|error during connect|failed to)", result.output))
+            if not transport:
+                return result
+            self.event("execution_failure", {"command": command, "attempt": attempt + 1})
+        raise RuntimeError("Docker failed to launch the gate twice: " + result.output[-1000:])
+
+    def own_gates(self, developer_tests: bool = True) -> tuple[bool, str]:
+        """Setup, build and (unless excluded) developer tests; `last_gate_failure` names the gate that failed."""
+        c = self.config.commands
+        self.last_gate_failure = None
+        gates = [("setup", c.setup), *(("preflight", cmd) for cmd in c.preflight), ("build", c.build)]
+        if developer_tests:
+            gates.append(("developer tests", c.dev_tests))
+        for label, command in gates:
+            if command:
+                result = self.run_command(command)
+                if not result.passed:
+                    self.last_gate_failure = label
+                    return False, f"{label} failed (`{result.command}`, exit {result.exit_code}):\n{result.output[-6000:]}"
+        return True, ""
+
+    def developer_tests(self) -> tuple[bool, str]:
+        command = self.config.commands.dev_tests
+        if not command:
+            return True, ""
+        result = self.run_command(command)
+        if result.passed:
+            return True, ""
+        return False, f"developer tests failed (`{result.command}`, exit {result.exit_code}):\n{result.output[-6000:]}"
+
+    def builder_attempt(self, state: dict, role: str, title: str, prompt: str) -> SessionResult:
+        """One implementer or repairer attempt: a time box of `builder_session_seconds`.
+
+        A session that ends because a single turn used the whole output
+        allowance has not had its time; the host continues within the same
+        attempt, with a note to work in smaller steps, rather than charging a
+        whole attempt for it.
+        """
+        budget = self.config.limits.builder_session_seconds or self.config.limits.session_timeout_seconds
+        started = self.clock()
+        result = self.session(state, role, title, prompt, "builder", bash=True)
+        while ended_at_output_limit(result):
+            left = budget - (self.clock() - started)
+            if left < MIN_CONTINUATION_SECONDS:
+                break
+            if self.workspace.changed_paths(state["head"]) and self.config.commands.build:
+                checked, feedback = self.own_gates(developer_tests=False)
+                if checked:
+                    self.commit(state, f"Build-checked partial {title}")
+                    self.save()
+                else:
+                    prompt += "\nThe partial build failed:\n" + feedback[-2000:]
+                left = budget - (self.clock() - started)
+                if left < MIN_CONTINUATION_SECONDS:
+                    break
+            state["counters"]["output_limit_continuations"] = state["counters"].get("output_limit_continuations", 0) + 1
+            self.event("output_limit_continuation", {"role": role, "seconds_left": round(left)})
+            result = self.session(state, role, f"{title} (continued)", prompts.continue_after_output_limit(prompt),
+                                  "builder", bash=True, limit=left)
+        return result
+
+    def run_acceptance(self, cwd: Path | None = None, *, command: str | None = None) -> tuple[junit.Results | None, CommandResult]:
+        root = cwd or self.workspace.path
+        report = root / JUNIT
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.unlink(missing_ok=True)
+        result = self.run_command(command or self.config.commands.acceptance, root)
+        return junit.read(report), result
+
+    def focused_failure(self, state):
+        wanted = set(state["last_failing"])
+        if (not wanted or any(test.startswith("<") for test in wanted) or len(wanted) >= state["suite_size"]
+                or state.get("last_tested_suite") != state["acceptance_hash"]):
+            return None
+        commands = self.config.commands
+        command = commands.focused_tests
+        if not command:
+            default = "{python} .agentic/tools/junit_unittest.py " + self.acceptance_dir + " {junit}"
+            installed = self.workspace.agentic / "tools/junit_unittest.py"
+            if commands.acceptance != default or not installed.exists() or "--selected" not in installed.read_text(encoding="utf-8"):
+                return None
+            command = default + " --selected .agentic/in/failed-tests.json"
+        self.write_input("failed-tests.json", sorted(wanted))
+        results, outcome = self.run_acceptance(command=command)
+        if not results or {case.id for case in results.cases} != wanted or results.total != len(wanted):
+            self.event("focused_fallback", {"reason": "Focused command did not report every requested case"})
+            return None
+        remaining = len(results.failing + results.skipped)
+        self.event("focused_check", {"tests": results.total, "remaining": remaining})
+        # If any selected case improved, measure the full suite before recording progress.
+        return (results, outcome) if remaining == len(wanted) else None
+
+    def stop(self, reason: str):
+        raise StepStopped(reason)
+
+    # ----- steps -----------------------------------------------------------------------------------
+
+    def step_plan(self, state):
+        """The planner replies with SPEC.md and the host saves it.
+
+        A SPEC.md the planner wrote with a tool in this session is used only when
+        the reply has no acceptance criteria. A reply that is unusable as a spec gets
+        `output_fix_attempts` retries quoting it; those retries are separate
+        from the plan-checker revisions counted by `plan_revisions`.
+        """
+        state["counters"]["plan"] += 1
+        spec = self.workspace.path / "SPEC.md"
+        rejected = None
+        for attempt in range(self.config.limits.output_fix_attempts + 1):
+            if attempt:
+                state["counters"]["output_fixes"] = state["counters"].get("output_fixes", 0) + 1
+                self.event("output_rejected", {"role": "planner", "output": "SPEC.md", "error": rejected[0]})
+            title = "Plan" if not attempt else "Plan (reply again)"
+            before = spec.stat().st_mtime_ns if spec.is_file() else None
+            current = spec.read_text(encoding="utf-8", errors="replace") if state["plan_issues"] and spec.is_file() else None
+            result = self.session(state, "planner", title,
+                                  prompts.plan(self.config, state["prompt"], state["plan_issues"], rejected, current),
+                                  "planner")
+            text, found, responses = "", [], ""
+            for candidate in (result.reply, *result.answers):  # Final reply first, then earlier finished answers
+                if candidate.strip():
+                    text, responses = outputs.split_responses(outputs.document(candidate))
+                    found = outputs.criteria(text)
+                    if found:
+                        break
+            source = "reply"
+            if not found and spec.is_file() and spec.stat().st_mtime_ns != before:  # Written in this session
+                text, responses = outputs.split_responses(spec.read_text(encoding="utf-8", errors="replace"))
+                found, source = outputs.criteria(text), "file"
+            if found:
+                spec.write_text(text, encoding="utf-8")
+                self.event("plan_saved", {"source": source, "criteria": len(found), "responses": bool(responses)})
+                base = state["head"] if state["plan_issues"] else None  # The version this one revises
+                self.commit(state, f"Plan v{state['counters']['plan']}")
+                state.update(criteria=found, next="plan_check", plan_responses=responses, spec_base=base)
+                return
+            rejected = ("it has no acceptance criteria with ids AC-1, AC-2, ... (the reply was empty)"
+                        if not result.reply.strip() else
+                        "it has no acceptance criteria with ids AC-1, AC-2, ...", result.reply)
+            self.workspace.reset(state["head"])  # Discard anything the failed attempt wrote
+        self.commit(state, f"Plan v{state['counters']['plan']} (no usable SPEC.md)")
+        self.stop(f"The planner did not produce a SPEC.md with AC-n acceptance criteria after "
+                  f"{self.config.limits.output_fix_attempts + 1} attempt(s)")
+
+    def step_plan_check(self, state):
+        changes = ""
+        if state.get("spec_base"):
+            changes = self.workspace._git("diff", "--no-color", state["spec_base"], "HEAD", "--", "SPEC.md")
+        prompt = prompts.plan_check(self.config, state["prompt"], changes, state.get("plan_responses", ""))
+        result = self.session(state, "plan_checker", "Plan check", prompt, "readonly")
+        check = self.output(state, "plan_checker", "plan_check.json", result, prompt)
+        blockers = [i.model_dump() for i in check.issues if i.severity == "blocker"]
+        if not check.approved and not blockers:
+            blockers = [{"severity": "blocker", "criterion": None, "suggestion": "",
+                         "problem": "The checker did not approve the plan."}]
+        if blockers:
+            if state["counters"]["plan"] > self.config.limits.plan_revisions:
+                self.stop(f"The plan still had {len(blockers)} blocker(s) after {self.config.limits.plan_revisions} revisions")
+            state.update(plan_issues=blockers, next="plan")
+            return
+        state.update(plan_issues=[], scaffold=state["head"],
+                     minor_findings=[{"stage": "plan", **i.model_dump()} for i in check.issues])
+        if self.config.approve_plan and not state["plan_approved"]:
+            state.update(status="awaiting_approval", resume_at="implement", next="end")
+            self.event("awaiting_plan_approval")
+            return
+        state["next"] = "implement"
+
+    def step_implement(self, state):
+        pending = state.get("implementation_awaiting_gates")
+        if pending:
+            if pending["head"] != state["head"]:
+                raise ValueError("Implementation gate checkpoint no longer matches the workspace revision")
+            reason = pending["reason"]
+        else:
+            state["counters"]["implement"] += 1
+            result = self.builder_attempt(state, "implementer", "Implement",
+                                          prompts.implement(self.config, state["implement_feedback"]))
+            reason = result.reason
+            if self.workspace.changed_paths(state["head"]):
+                self.commit(state, "Checkpoint implementation pending host checks")
+            state["implementation_awaiting_gates"] = {"head": state["head"], "reason": reason}
+            self.save()
+        ok, feedback = self.own_gates()
+        state.pop("implementation_awaiting_gates", None)
+        if not ok and "timed out" in reason:
+            feedback = (f"Your previous session reached its time limit before the gates passed. The files it wrote "
+                        f"are kept; continue from them.\n{feedback}")
+        self.commit(state, f"Implementation attempt {state['counters']['implement']}" + ("" if ok else " (gates failing)"))
+        if ok:
+            state.update(implement_feedback=None, next="tester" if not state["acceptance_hash"] else "acceptance")
+        elif state["counters"]["implement"] < self.config.limits.implement_attempts:
+            state.update(implement_feedback=feedback, next="implement")
+        elif self.last_gate_failure == "developer tests":
+            # The build works and only the implementer's own tests fail. Those tests can be wrong themselves, so
+            # the independent tests decide; the failures go to repair with them, and the final gate still needs them.
+            self.event("developer_tests_deferred", {"attempts": state["counters"]["implement"]})
+            state.update(implement_feedback=None, next="tester" if not state["acceptance_hash"] else "acceptance")
+        else:
+            self.stop(f"The implementation did not pass its own gates after {state['counters']['implement']} attempts: "
+                      + feedback[:500])
+
+    def step_tester(self, state):
+        if state["tester_mode"] == "fix":
+            prompt = prompts.fix_tests(self.config, state["rulings_to_fix"], state["tester_feedback"])
+        else:
+            prompt = prompts.author_tests(self.config, state["criteria"], state["tester_feedback"])
+            if state["tester_feedback"] and state["tester_feedback"].startswith("No acceptance test files"):
+                spec = (self.workspace.path / "SPEC.md").read_text(encoding="utf-8")
+                prompt += ("\n\nThe approved public specification is included below. Start by writing a small, "
+                           "runnable test for the first criterion under the acceptance directory. Add further "
+                           "cases in separate edits so completed tests survive a capped turn. Use the public "
+                           "interface in this specification to choose the inputs and expected outcomes.\n\n" + spec)
+        if self.config.agent.browser_test_batches and state["tester_mode"] == "author":
+            from .browser_test_author import author
+            author(self, state)
+        elif self.config.agent.browser_test_batches and state.get("browser_test_drafts") and state["rulings_to_fix"]:
+            from .browser_test_author import fix_ruled_cases
+            fix_ruled_cases(self, state)
+        elif (self.config.agent.kind == "opencode" and state["tester_mode"] == "author"
+              and work_units.can_author_groups(self, state)):
+            work_units.author_groups(self, state)
+        else:
+            self.session(state, "tester", "Acceptance tests", prompt, "tester", bash=True)
+        problems = self.check_suite(state)
+        if problems:
+            self.commit(state, "Acceptance tests (rejected by host checks)")
+            if state["counters"]["tester_fix"] >= self.config.limits.tester_fix_attempts:
+                self.stop("The acceptance suite still failed host checks: " + problems[:500])
+            state["counters"]["tester_fix"] += 1
+            state.update(tester_feedback=problems, next="tester")
+            return
+        sha = self.commit(state, "Acceptance tests")
+        state["counters"]["tester_fix"] = 0
+        state.update(acceptance_hash=self.workspace.tree_hash(self.acceptance_dir), acceptance_commit=sha,
+                     tester_feedback=None, tester_mode="author", rulings_to_fix=[], next="acceptance")
+
+    def check_suite(self, state) -> str:
+        """Coverage of every criterion and the red check: each test must fail on the empty project."""
+        root = self.workspace.path / self.acceptance_dir
+        files = [p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts] if root.is_dir() else []
+        if not files:
+            return f"No acceptance test files were written under {self.acceptance_dir}/."
+        problems = []
+        text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in files)
+        missing = [c for c in state["criteria"] if not re.search(rf"\b{re.escape(c)}\b", text)]
+        if missing:
+            problems.append("These acceptance criteria are not referenced by any test: " + ", ".join(missing))
+        checked, self.group_red = self.group_red, None
+        if checked and checked[:2] == (state["scaffold"], self.workspace.tree_hash(self.acceptance_dir)):
+            results, command = checked[2:]
+            self.event("red_result_reused", {"tests": results.total})
+        else:
+            with self.workspace.snapshot_with(state["scaffold"], self.acceptance_dir) as tree:
+                results, command = self.run_acceptance(tree)
+        if results is None or results.total == 0:
+            problems.append("On the empty project the acceptance command produced no JUnit results. It must run "
+                            f"and report every test as failing. Output:\n{command.output[-3000:]}")
+        else:
+            vacuous = results.passing + results.skipped
+            if vacuous:
+                problems.append("These tests pass or skip on an empty project, so they check nothing: "
+                                + ", ".join(c.id for c in vacuous[:30]))
+            state["suite_size"] = results.total
+        self.event("red_check", {"ok": not problems})
+        return "\n".join(problems)
+
+    def step_acceptance(self, state):
+        if self.workspace.tree_hash(self.acceptance_dir) != state["acceptance_hash"]:
+            changed = [p for p in self.workspace.changed_paths(state["acceptance_commit"]) if matches(p, self.acceptance_dir)]
+            self.workspace.restore(changed, state["acceptance_commit"])
+            self.commit(state, "Restore acceptance tests")
+            self.event("acceptance_restored", {"paths": changed})
+        ok, feedback = self.own_gates(developer_tests=False)
+        dev_ok, dev_feedback = self.developer_tests() if ok else (True, "")
+        probe = state.get("execution_probe")
+        focused = self.focused_failure(state) if ok and dev_ok and not probe else None
+        results, command = (None, None) if not ok else focused or self.run_acceptance()
+        if not ok:
+            bugs = [{"test": "<build>", "message": feedback[-4000:]}]
+            failing = ["<build>"]
+        elif results is None or results.total == 0:
+            bugs = [{"test": "<acceptance suite>", "message": command.output[-4000:]}]
+            failing = ["<acceptance suite>"]
+        else:
+            bad = results.failing + results.skipped
+            bugs = [{"test": c.id, "status": c.status, "message": c.message} for c in bad]
+            failing = [c.id for c in bad]
+            if not bad and not command.passed:
+                bugs = [{"test": "<acceptance command>", "message": command.output[-4000:]}]
+                failing = ["<acceptance command>"]
+        if ok and not dev_ok:  # Reported alongside the acceptance results, not instead of them
+            bugs.append({"test": "<developer tests>", "message": dev_feedback[-4000:]})
+            failing.append("<developer tests>")
+        whole_suite = failing[:1] in (["<build>"], ["<acceptance suite>"])
+        count = max(state["suite_size"], 1) if whole_suite else len(failing)
+        history = {"round": state["counters"]["repair"], "failing": count}
+        if focused:
+            history["scope"] = "previously failing cases"
+        state["history"].append(history)
+        self.event("focused_failure" if focused else "acceptance", {"failing": count, "tests": results.total if results else None})
+        state["last_tested_suite"] = state["acceptance_hash"]
+        state["last_failing"] = failing
+        if probe and sorted(failing) == probe["failures"]:
+            self.event("execution_probe_unresolved", probe)
+            raise RuntimeError("Execution diagnosis persisted after a full gate retry: " + probe["evidence"])
+        state.pop("execution_probe", None)
+        if not failing:
+            state.update(bugs=[], best_failing=0, no_progress_rounds=0, next="review")
+            return
+        if state["best_failing"] is None or count < state["best_failing"]:
+            state.update(best_failing=count, no_progress_rounds=0)
+        else:
+            state["no_progress_rounds"] += 1
+        if state["no_progress_rounds"] >= self.config.limits.no_progress_rounds:
+            self.stop(f"No progress for {state['no_progress_rounds']} repair rounds; "
+                      f"{count} failing test or check(s) remain: {', '.join(failing[:5])}")
+        if state["counters"]["repair"] >= self.config.limits.repair_rounds:
+            self.stop(f"Repair round limit reached with {count} failing test or check(s): {', '.join(failing[:5])}")
+        previous = state.get("failure_checkpoint", {})
+        # Compare content, including the frozen tests. Empty checkpoint commits are common.
+        tree = self.workspace._git("rev-parse", "HEAD^{tree}").strip()
+        repeated = (previous.get("tree") == tree and previous.get("failures") == sorted(failing)
+                    and previous["round"] < state["counters"]["repair"])
+        state["failure_checkpoint"] = {"tree": tree, "failures": sorted(failing), "round": state["counters"]["repair"]}
+        # Legacy scripted transcripts enumerate fixed role calls and have no diagnosis turn.
+        diagnose = repeated and self.config.agent.kind == "opencode"
+        state.update(bugs=bugs[:self.config.limits.max_bugs_per_round], next="diagnose" if diagnose else "repair")
+
+    def step_diagnose(self, state):
+        previous = state.get("repair_hypotheses", [])
+        prompt = ("The same failures recurred on identical tracked contents. Read the specification, failure "
+                  "evidence and previous decisions. Identify the next causal hypothesis and a concrete "
+                  "observation supporting it. Route product defects to implementation, disputed requirements "
+                  "to independent arbitration, and suspected runner faults to a fresh execution probe. "
+                  "Return only " + outputs.EXAMPLES["diagnosis.json"] + "\n" +
+                  json.dumps({"failures": state["bugs"], "previous": previous, "upheld": state["upheld"]}))
+        result = self.session(state, "repairer", "Diagnose unchanged failure", prompt, "readonly",
+                              limit=self.config.limits.verdict_seconds)
+        decision = self.output(state, "repairer", "diagnosis.json", result, prompt)
+        if not decision.evidence.strip() or not decision.hypothesis.strip() or not decision.tests or not set(decision.tests) <= set(state["last_failing"]):
+            self.stop("Repeated failure diagnosis lacked supporting evidence or an exact failing case")
+        item = decision.model_dump()
+        if item in previous:
+            self.stop("Repeated the same failure diagnosis without new evidence")
+        state.setdefault("repair_hypotheses", []).append(item)
+        self.event("failure_routed", item)
+        if decision.route == "dispute":
+            tests = [t for t in decision.tests if not t.startswith("<") and t not in state["upheld"] and
+                     state["disputes"].get(t, 0) - state.get("disputes_before_revision", {}).get(t, 0) < self.config.limits.disputes_per_test]
+            if tests:
+                state.update(next="arbitrate", pending_disputes=[{"test": t, "reason": decision.evidence,
+                             "failure": next((b["message"] for b in state["bugs"] if b["test"] == t), "")} for t in tests])
+                return
+        if decision.route == "execution":
+            state["execution_probe"] = {"failures": sorted(state["last_failing"]), "evidence": decision.evidence}
+            state["next"] = "acceptance"
+        else:
+            state["next"] = "repair"
+
+    def step_repair(self, state):
+        bugs = self.write_input("bugs.json", state["bugs"])
+        prompt = prompts.repair(self.config, bugs, state["upheld"])
+        if state.get("repair_hypotheses"):
+            prompt += "\nLatest diagnosis and proposed check:\n" + json.dumps(state["repair_hypotheses"][-1])
+        if state.get("last_repair_summary"):
+            prompt += "\nPrevious repairer's checkpoint notes:\n" + json.dumps(state["last_repair_summary"])
+        observations = [o for o in state.get("repair_observations", []) if o["test"] in state["last_failing"]]
+        if observations:
+            prompt += ("\nSeparate host measurements on the indicated revisions. Reproduce them as needed. "
+                       "Compare the test's preconditions and timing assumptions with SPEC.md.\n"
+                       + json.dumps(observations))
+        done = None
+        if state.get("repair_awaiting_summary"):
+            if state["repair_awaiting_summary"] != state["head"]:
+                raise ValueError("Saved repair summary checkpoint differs from the working revision")
+            prompt = ("Your previous repair is committed at " + state["head"] +
+                      ". Inspect the saved changes, SPEC.md and the failing tests. Return only the done.json "
+                      "object with your summary and any disputes using exact failing test IDs. "
+                      "The host will rerun the suite.\n\n" + prompt)
+            if self.config.agent.browser_test_batches and state.get("browser_test_drafts"):
+                from .browser_test_author import repair_evidence
+                prompt = repair_evidence(self, state)
+                result = self.session(state, "repairer", "Summarize saved browser repair", prompt,
+                                      "readonly", limit=480, reply_only=True)
+            else:
+                result = self.session(state, "repairer", "Recover saved repair summary", prompt, "readonly")
+        elif self.config.agent.browser_checkpoint_recovery:
+            from .browser_recovery import repair
+            state["counters"]["repair"] += 1
+            done = repair(self, state)
+        else:
+            state["counters"]["repair"] += 1
+            result = self.builder_attempt(state, "repairer", "Repair", prompt)
+        if done is None:
+            done = self.output(state, "repairer", "done.json", result, prompt)
+        state.pop("repair_awaiting_summary", None)
+        self.commit(state, f"Repair round {state['counters']['repair']}")
+        state["last_repair_summary"] = {"commit": state["head"], "summary": done.summary}
+        disputes = []
+        for dispute in done.disputes:
+            test = next((t for t in state["last_failing"] if t == dispute.test or t.endswith("." + dispute.test)), None)
+            attempts = state["disputes"].get(test, 0) - state.get("disputes_before_revision", {}).get(test, 0)
+            if test and test not in state["upheld"] and attempts < self.config.limits.disputes_per_test:
+                disputes.append({"test": test, "reason": dispute.reason,
+                                 "failure": next((b.get("message", "") for b in state["bugs"] if b["test"] == test), "")})
+        state.update(pending_disputes=disputes, next="arbitrate" if disputes else "acceptance")
+
+    def step_arbitrate(self, state):
+        disputes = self.write_input("disputes.json", state["pending_disputes"])
+        prompt = prompts.arbitrate(self.config, disputes)
+        if self.config.agent.browser_test_batches and state.get("browser_test_drafts"):
+            from .browser_test_author import browser_evidence
+            prompt += browser_evidence(self, state["pending_disputes"])
+            tests = {item["test"] for item in state["pending_disputes"]}
+            measurements = [item for item in state.get("repair_observations", []) if item["test"] in tests]
+            if measurements:
+                prompt += "\nSeparate measurements, with the revision and conditions of each run:\n" + json.dumps(measurements)
+            result = self.session(state, "arbiter", "Arbitrate disputes", prompt, "readonly",
+                                  limit=600, reply_only=True)
+        else:
+            result = self.session(state, "arbiter", "Arbitrate disputes", prompt, "readonly")
+        rulings = self.output(state, "arbiter", "rulings.json", result, prompt)
+        pending = {d["test"] for d in state["pending_disputes"]}
+        to_fix, clarifications = [], []
+        for ruling in rulings.rulings:
+            test = next((t for t in pending if t == ruling.test or t.endswith("." + ruling.test)), None)
+            if test is None:
+                continue
+            state["disputes"][test] = state["disputes"].get(test, 0) + 1
+            if ruling.ruling == "app_wrong":
+                state["upheld"].append(test)
+            else:
+                to_fix.append({"test": test, "explanation": ruling.explanation, "clarification": ruling.clarification})
+                if ruling.clarification:
+                    clarifications.append(ruling.clarification.strip())
+        for test in pending - {r["test"] for r in to_fix} - set(state["upheld"]):
+            state["disputes"][test] = state["disputes"].get(test, 0) + 1  # Unanswered disputes are spent
+        if clarifications:
+            spec = self.workspace.path / "SPEC.md"
+            text = spec.read_text(encoding="utf-8")
+            if "## Clarifications" not in text:
+                text += "\n\n## Clarifications\n"
+            spec.write_text(text + "".join(f"\n- {c}" for c in clarifications) + "\n", encoding="utf-8")
+        self.commit(state, "Arbitration")
+        self.event("arbitration", {"test_wrong": [r["test"] for r in to_fix], "upheld": state["upheld"]})
+        state.pop("failure_checkpoint", None)  # A ruling supplies new evidence for the next repair.
+        state["pending_disputes"] = []
+        if to_fix:
+            state.update(tester_mode="fix", rulings_to_fix=to_fix, tester_feedback=None, next="tester")
+        else:
+            state["next"] = "acceptance"
+
+    def lint(self) -> tuple[str, list[dict]]:
+        report, findings = [], []
+        for command in self.config.commands.lint:
+            result = self.run_command(command)
+            report.append(f"$ {result.command}\nexit {result.exit_code}\n{result.output[-8000:]}")
+            if not result.passed:
+                findings.append({"severity": "major", "file": "", "line": None,
+                                 "issue": f"Linter failed: {result.command}", "fix": result.output[-2000:]})
+        return "\n\n".join(report) or "No linters configured.", findings
+
+    def step_review(self, state):
+        state["counters"]["review"] += 1
+        lint_text, lint_findings = self.lint()
+        diff = self.workspace.diff(state["scaffold"], exclude=self.acceptance_dir)
+        if len(diff) > MAX_DIFF:
+            diff = diff[:MAX_DIFF] + "\n[diff truncated; read the source files directly]\n"
+        prompt = prompts.review(self.config, self.write_input("changes.diff", diff), self.write_input("lint.txt", lint_text))
+        if self.config.agent.browser_checkpoint_recovery:
+            from .browser_recovery import source_snapshot
+            prompt += "\nTracked project sources:\n" + json.dumps(source_snapshot(self), ensure_ascii=False)
+            prompt += "\nLint output:\n" + lint_text
+            result = self.session(state, "reviewer", "Code review", prompt, "readonly", limit=600, reply_only=True)
+        else:
+            result = self.session(state, "reviewer", "Code review", prompt, "readonly")
+        review = self.output(state, "reviewer", "review.json", result, prompt)
+        findings = [f.model_dump() for f in review.findings] + lint_findings
+        open_findings = [f for f in findings if f["severity"] in {"blocker", "major"}]
+        state["minor_findings"] += [{"stage": f"review {state['counters']['review']}", **f}
+                                    for f in findings if f["severity"] == "minor"]
+        state["open_findings"] = open_findings
+        self.event("review", {"open": len(open_findings), "minor": len(findings) - len(open_findings)})
+        if open_findings and state["counters"]["fix"] < self.config.limits.review_rounds:
+            state["next"] = "fix"
+        else:
+            state["next"] = "final"
+
+    def step_fix(self, state):
+        state["counters"]["fix"] += 1
+        findings = self.write_input("findings.json", state["open_findings"])
+        if self.config.agent.browser_checkpoint_recovery:
+            from .browser_recovery import repair
+            repair(self, state, findings=True)
+        else:
+            self.builder_attempt(state, "repairer", "Fix review findings", prompts.fix_findings(self.config, findings))
+        self.commit(state, f"Review fixes {state['counters']['fix']}")
+        # A regression from a review fix starts a fresh progress measurement for its repairs.
+        state.update(best_failing=None, no_progress_rounds=0, next="acceptance")
+
+    def step_final(self, state):
+        results = {}
+        ok, feedback = self.own_gates()
+        results["own_gates"] = {"passed": ok, "detail": feedback[-2000:]}
+        intact = self.workspace.tree_hash(self.acceptance_dir) == state["acceptance_hash"]
+        acceptance, command = self.run_acceptance() if ok else (None, None)
+        accepted = bool(acceptance and acceptance.total and not acceptance.failing and not acceptance.skipped
+                        and command.passed and intact)
+        results["acceptance"] = {"passed": accepted, "tests": acceptance.total if acceptance else 0,
+                                 "failing": [c.id for c in acceptance.failing] if acceptance else [],
+                                 "suite_unchanged": intact}
+        lint_text, lint_findings = self.lint()
+        results["lint"] = {"passed": not lint_findings}
+        blocking = state["open_findings"]
+        complete = ok and accepted and not lint_findings and not blocking
+        reasons = [] if complete else [r for r, bad in (("own build or developer tests fail", not ok),
+                                                        ("acceptance tests fail or changed", not accepted),
+                                                        ("linters fail", bool(lint_findings)),
+                                                        (f"{len(blocking)} blocker/major review finding(s) remain", bool(blocking))) if bad]
+        state["stop_reason"] = None if complete else "; ".join(reasons)
+        self.finish(state, "completed" if complete else "incomplete", results)
+
+    def step_stop(self, state):
+        self.finish(state, "incomplete", {})
+
+    def finish(self, state, status: str, gates: dict):
+        state.update(status=status, next="end")
+        report = {"status": status, "reason": state["stop_reason"], "gates": gates, "counters": state["counters"],
+                  "acceptance_history": state["history"], "open_findings": state["open_findings"],
+                  "minor_findings": state["minor_findings"], "scope_violations": state["scope_violations"],
+                  "disputes": state["disputes"], "upheld_tests": state["upheld"],
+                  "elapsed_seconds": state["elapsed_seconds"], "final_commit": self.workspace.head()}
+        state["report"] = report
+        (self.dir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        (self.dir / "report.md").write_text(render(report), encoding="utf-8")
+        self.event("finished", {"status": status, "reason": state["stop_reason"]})
+
+
+def render(report: dict) -> str:
+    lines = [f"# Build {report['status']}", ""]
+    if report["reason"]:
+        lines += [f"Reason: {report['reason']}", ""]
+    lines += [f"- Elapsed: {report['elapsed_seconds'] / 60:.1f} min",
+              f"- Rounds: " + ", ".join(f"{k} {v}" for k, v in report["counters"].items()),
+              f"- Final commit: `{report['final_commit']}`"]
+    if report["acceptance_history"]:
+        lines.append("- Failing acceptance tests by round: " + " -> ".join(str(h["failing"]) for h in report["acceptance_history"]))
+    if report["gates"]:
+        lines += ["", "## Final gates", "", "| Gate | Result | Detail |", "| --- | --- | --- |"]
+        for name, gate in report["gates"].items():
+            detail = {k: v for k, v in gate.items() if k != "passed" and v not in ("", [], None)}
+            text = "; ".join(f"{k}: {', '.join(map(str, v[:10])) if isinstance(v, list) else v}" for k, v in detail.items())
+            lines.append(f"| {name.replace('_', ' ')} | {'pass' if gate['passed'] else 'FAIL'} | "
+                         f"{text.replace('|', '/').replace(chr(10), ' ')[:300]} |")
+    else:
+        lines += ["", "No final gates ran: the build stopped before the final step."]
+    for title, key in (("Open review findings", "open_findings"), ("Minor findings", "minor_findings")):
+        if report[key]:
+            lines += ["", f"## {title}", ""]
+            lines += [f"- [{f['severity']}] {f.get('file') or ''}{':' + str(f['line']) if f.get('line') else ''} "
+                      f"{f.get('issue') or f.get('problem', '')}" for f in report[key]]
+    if report["scope_violations"]:
+        lines += ["", "## Reverted out-of-scope edits", ""]
+        lines += [f"- {v['role']}: {', '.join(v['paths'][:10])}" for v in report["scope_violations"]]
+    return "\n".join(lines) + "\n"

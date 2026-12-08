@@ -69,6 +69,10 @@ class HyperQwenGenerationPolicyError(HyperQwenBridgeError):
     """An upstream-completed response failed its approved generation budget."""
 
 
+class ReviewCountComplete(Exception):
+    """Terminate a tokenizer-only OpenCode request before engine dispatch."""
+
+
 def validate_model_listing(listing, model, context, model_root, *, aliases=None):
     """Aliases may identify one deployment; unrelated or ambiguous models may not."""
     expected = [model] if aliases is None else aliases
@@ -304,6 +308,9 @@ class _Server(ThreadingHTTPServer):
 class HyperQwenOpenCodeBridge:
     """Keep OpenCode's API credential and per-request measurements private to the trial."""
 
+    context_reserve = 0
+    enforce_context_budget = False
+
     def __init__(self, upstream_url, upstream_api_key, *, model, context, directory, backend_identity=None):
         upstream = urlsplit(upstream_url)
         if (upstream.scheme != "http" or upstream.netloc != f"127.0.0.1:{upstream.port}"
@@ -328,6 +335,9 @@ class HyperQwenOpenCodeBridge:
         self._failure = False
         self._unsettled = False
         self._request_count = 0
+        self.sample_seed = None
+        self.review_count_only = None
+        self.review_reserves = {}
 
     @property
     def request_count(self):
@@ -405,12 +415,31 @@ class HyperQwenOpenCodeBridge:
 
     def __enter__(self):
         self.directory.mkdir(exist_ok=False)
-        self._server = _Server(("127.0.0.1", 0), _Handler)
+        self._open_listener(0)
+        return self
+
+    def _open_listener(self, port):
+        self._server = _Server(("127.0.0.1", port), _Handler)
         self._server.bridge = self
         self.endpoint = f"http://127.0.0.1:{self._server.server_port}"
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
-        return self
+
+    def reopen_after_release(self, receipt):
+        """Keep suspended workers' URL valid across an exact-owner, drained restart."""
+        if receipt.get("stopped") is not True or receipt.get("transport_drained") is not True:
+            raise HyperQwenBridgeError("A fresh transport requires a stopped and drained owner")
+        port = self._server.server_port
+        self.__exit__(None, None, None)
+        with self._dispatch:
+            if self._unsettled or self._turn_profile is not None:
+                raise HyperQwenBridgeError("Cannot reopen a transport with an unresolved turn")
+            self._stopping.clear()
+            self._quiescing.clear()
+            self._failure = False
+            self.review_count_only = None
+            self.review_reserves.clear()
+            self._open_listener(port)
 
     def __exit__(self, *_):
         self._stopping.set()
@@ -435,6 +464,8 @@ class HyperQwenOpenCodeBridge:
             result = {"request_id": request_id, "model": self.model, "context": self.context,
                       "stage": stage, "reasoning_effort": effort, "finish_reason": None, "done_event": False,
                       "seconds_to_first_output": None, "upstream_dispatched": False}
+            if getattr(self, "general_role", None):
+                result.update(role=self.general_role, native_model_manifest_sha256=self._identity["model_manifest_sha256"])
             if generation_policy is not None:
                 result.update(generation_policy=deepcopy(generation_policy), generation_policy_verified=False)
             opened = False
@@ -443,6 +474,10 @@ class HyperQwenOpenCodeBridge:
                 if len(raw) != length:
                     raise HyperQwenBridgeError("OpenCode did not send the declared HTTP body length")
                 body = _body(raw, self.model, self.context, request_id, effort, generation_policy)
+                if self.sample_seed is not None:
+                    if type(self.sample_seed) is not int or body.get('seed', self.sample_seed) != self.sample_seed:
+                        raise ValueError('OpenCode seed differs from the pinned replay sample')
+                    body['seed'] = result['seed'] = self.sample_seed
                 with closing(self._forward(handler, body, result, started)) as events:
                     for event in events:
                         if not opened:
@@ -451,6 +486,9 @@ class HyperQwenOpenCodeBridge:
                         handler.wfile.write(event)
                 self._request_count += 1
                 result["status"] = "completed"
+            except ReviewCountComplete:
+                result['status'] = 'tokenizer_only'
+                handler.reply(422, {'error':{'message':'Review tokenizer measurement completed'}})
             except (OSError, HTTPException, ValueError, RecursionError) as error:
                 self._failure = True
                 self._unsettled = result["upstream_dispatched"] and not result["done_event"]
@@ -480,6 +518,8 @@ class HyperQwenOpenCodeBridge:
             self._dispatch.release()
 
     def _forward(self, handler, body, result, started):
+        if self.sample_seed is not None or self.enforce_context_budget:
+            self._apply_sample_budget(body, result)
         headers = {**self._upstream_headers, "X-Request-Id": result["request_id"],
                    "Content-Type": "application/json", "Accept": "text/event-stream"}
         connection = HTTPConnection("127.0.0.1", self._port, timeout=900)
@@ -503,6 +543,12 @@ class HyperQwenOpenCodeBridge:
                         if result["finish_reason"] is None:
                             raise HyperQwenBridgeError("HyperQwen returned [DONE] without a terminal choice")
                         result["done_event"] = True
+                        if self.sample_seed is not None or self.enforce_context_budget:
+                            usage = result.get("usage") or {}
+                            output = usage.get("completion_tokens")
+                            if (usage.get("prompt_tokens") != result["input_tokens_with_framing"]
+                                    or type(output) is not int or not 0 <= output <= result["effective_output_cap"]):
+                                raise HyperQwenGenerationPolicyError("Terminal usage differs from the per-request budget")
                         if result.get("generation_policy") is not None:
                             terminal_frame = raw
                             break
@@ -510,7 +556,7 @@ class HyperQwenOpenCodeBridge:
                         return
                     if data is not None:
                         frame = _strict_json(data.decode("utf-8"))
-                        if _observe(frame, result, self.model, started):
+                        if self._observe_frame(frame, result, started):
                             raw = b"data: " + encode(frame) + b"\n\n"
                     yield raw
         finally:
@@ -523,3 +569,53 @@ class HyperQwenOpenCodeBridge:
             # connection is closed. A budget rejection is settled, not unknown.
             _generation_usage(result, result["generation_policy"])
             yield terminal_frame
+
+    def _observe_frame(self, frame, result, started):
+        return _observe(frame, result, self.model, started)
+
+    def _post_tokenizer(self, route, payload):
+        with closing(HTTPConnection("127.0.0.1", self._port, timeout=60)) as connection:
+            connection.request("POST", route, body=encode(payload),
+                               headers={**self._upstream_headers, "Content-Type":"application/json"})
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    raise HyperQwenBridgeError(f"Owned model rejected framing at {route} (HTTP {response.status})")
+                return _strict_json(response.read().decode("utf-8"))
+
+    def _framed_input_tokens(self, body):
+        fields = ("model", "messages", "tools", "chat_template_kwargs")
+        request = {key: body[key] for key in fields if key in body}
+        return self._post_tokenizer("/tokenize", request)["count"]
+
+    def _apply_sample_budget(self, body, result):
+        from native_adapter import is_opencode_compaction
+        from orchestrator.whole_project_limits import WHOLE_PROJECT_COMPLETION_TOKENS
+        if is_opencode_compaction(body):
+            result['auxiliary_request'] = 'opencode-compaction'
+        count = self._framed_input_tokens(body)
+        measuring = getattr(self, 'review_count_only', None)
+        if measuring is not None:
+            if (result.get('stage') != measuring['stage'] or result.get('auxiliary_request')
+                    or type(count) is not int or count <= 0):
+                raise HyperQwenBridgeError('Could not measure an initial frozen review request')
+            result['input_tokens_with_framing'] = count
+            measuring['counts'].append(count)
+            raise ReviewCountComplete()
+        reserve = getattr(self, 'review_reserves', {}).get(result.get('stage'))
+        usable = self.context - self.context_reserve
+        if reserve is not None and type(count) is int and count + reserve > usable:
+            result['review_context_ineligible'] = True
+            raise HyperQwenBridgeError('Actual review framing exceeds its reserved context')
+        if type(count) is not int or not 0 < count < usable:
+            raise HyperQwenBridgeError("No output space remains after native input and framing")
+        limits = [WHOLE_PROJECT_COMPLETION_TOKENS, usable - count]
+        for field in TOKEN_CAPS:
+            if field in body:
+                cap = body.pop(field)
+                if type(cap) is not int or cap < 1:
+                    raise HyperQwenBridgeError("Invalid per-request completion ceiling")
+                limits.append(cap)
+        body["max_tokens"] = min(limits)
+        if "thinking_token_budget" in body:
+            body["thinking_token_budget"] = min(body["thinking_token_budget"], body["max_tokens"])
+        result.update(input_tokens_with_framing=count, effective_output_cap=body["max_tokens"])

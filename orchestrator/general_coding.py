@@ -11,6 +11,12 @@ KEY='general_coding_workflow'
 POLICY='general-coding-v1'
 
 
+class AgenticCodingConfig(Record):
+    policy: Literal['agentic-build-v1'] = 'agentic-build-v1'
+    workflow_config: str | None = Field(default=None, min_length=1)
+    lineup_pin: str | None = Field(default=None, min_length=1)
+
+
 class GeneralCodingConfig(Record):
     policy:Literal['general-coding-v1']=POLICY
     source_bytes:int=Field(default=DEFAULT_SOURCE_BYTES,ge=1,le=DEFAULT_SOURCE_BYTES)

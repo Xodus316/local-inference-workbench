@@ -308,7 +308,7 @@ class OpenCodeWorker:
         errors = []
         with prompt_file.open("rb") as stdin:
             process = subprocess.Popen(cmd, cwd=root, env=env, stdin=stdin, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
+                                       stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             readers = [
                 threading.Thread(target=_capture,
                                  args=(process.stdout, stdout, overflow, on_event, errors, project_event, stdout_limit,
@@ -401,7 +401,7 @@ class OpenCodeWorker:
             if git is None:
                 raise ValueError("OpenCode requires Git to delimit the scratch worktree")
             subprocess.run([git, "init", "--quiet", "--template="], cwd=root, env=env,
-                           check=True, timeout=15, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                           check=True, timeout=15, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             try:
                 output = self._execute(root, state, env, prompt, cancel, min(deadline, started + stage_seconds))
                 if cancel.is_set():

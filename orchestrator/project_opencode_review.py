@@ -139,7 +139,7 @@ class OpenCodeReviewer(OpenCodeWorker):
             if git is None:
                 raise ValueError("OpenCode requires Git to delimit the review worktree")
             subprocess.run([git, "init", "--quiet", "--template="], cwd=root, env=env,
-                           check=True, timeout=15, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                           check=True, timeout=15, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             before = _worktree_fingerprint(root)
             if cancel.is_set() or time.monotonic() >= deadline:
                 raise InterruptedError("OpenCode review expired before dispatch")
