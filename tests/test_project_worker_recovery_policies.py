@@ -43,7 +43,7 @@ class StartupFailureTests(unittest.TestCase):
 class WorktreeRecoveryPolicyTests(unittest.TestCase):
     def test_partial_creation_retains_checked_files_and_rejects_readonly_edits(self):
         with TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / "retained.py").write_text("original", encoding="utf-8")
             (root / "first.py").write_text("partial", encoding="utf-8")
             original = {"retained.py": "original"}

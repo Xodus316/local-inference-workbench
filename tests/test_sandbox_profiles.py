@@ -132,7 +132,7 @@ class VerificationProfiles(unittest.TestCase):
 
     def test_profile_source_tamper_reserved_mounts_and_phase_are_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "bootstrap.js"
+            file = Path(folder).resolve() / "bootstrap.js"
             file.write_text("// trusted verifier\n", encoding="utf-8")
             profile = {"name": "production", "readonly_files": [{"source": str(file),
                 "target": "/opt/verifier/bootstrap.js", "sha256": hashlib.sha256(file.read_bytes()).hexdigest()}]}
@@ -149,7 +149,7 @@ class VerificationProfiles(unittest.TestCase):
 
     def test_executor_mounts_only_snapshot_and_records_profile_identity(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             file = root / "bootstrap.js"
             file.write_bytes(b"// tooling\n")
             profile = normalize_verification_profile({"name": "production", "environment": {"NODE_ENV": "production"},
