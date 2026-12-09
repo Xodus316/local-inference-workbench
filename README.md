@@ -39,6 +39,8 @@ The fresh browser Snake project completed on November 25 after four orchestrator
 
 General coding now runs Agentic Build. It checkpoints implementation and independent tests, routes disputed failures to an arbiter, and runs the final checks on a frozen Git revision. The Workbench Build API and the `general-coding` command use the same engine. [Setup and migration](docs/general-coding-workflow.md)
 
+In the December 8 graphics trials, all three local artists produced their strongest version before their last attempt. General now verifies Seal2’s image input, compares silhouettes and keeps the strongest reviewed checkpoint through modeling and finishing. [Graphics trials, timings and limitations](docs/game-art-results-2026-12-08.md)
+
 All six December 7 benchmark runs passed the held-out checks. The updated workflow finished the refactor 36% faster and took 13% longer across all three tasks. Starship passed its automated checks and placed fourth in the operator's gameplay ranking. [Benchmark, checkpoint replay and playtest results](docs/agentic-build-results-2026-12-07.md)
 
 In a separate three-model Starship duel trial, the operator ranked Seal2 first for graphics, followed by HyperInkling and HyperQwen. HyperInkling delivered the most playable first pass and remains the General coding implementer. [Before-and-after screenshots, repair findings and timings](docs/starship-duel-graphics-2026-12-07.md)

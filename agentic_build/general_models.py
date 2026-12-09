@@ -179,6 +179,20 @@ class GeneralModels:
         task.transcript.with_suffix(".native-reply.json").write_text(json.dumps(record), encoding="utf-8")
         return SessionResult(True, "recovered completed native reply " + request_id, 1, result.seconds, reply)
 
+    def attach_artist_frames(self, name, frames):
+        owner = self.group.owners()[name]
+        if not getattr(owner, "vision_enabled", False) or not frames:
+            return False
+        from .artist_vision import verify
+        receipt = verify(owner.bridge, frames, min(90, self.config.limits.session_timeout_seconds))
+        self.log("artist_vision_check", {"model": name, **receipt})
+        self.artist_vision = receipt
+        if not receipt["passed"]:
+            raise RuntimeError("Artist failed the blind image check. Check the vision projector and resume this step.")
+        owner.bridge.artist_frames = tuple(frames)
+        self.turn.callback(setattr, owner.bridge, "artist_frames", ())
+        return True
+
     def close(self):
         try:
             self.turn.close()

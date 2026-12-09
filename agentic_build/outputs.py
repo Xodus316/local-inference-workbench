@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .game_evidence import BrowserReplay
 
 CRITERION = re.compile(r"\bAC-\d+\b")
@@ -32,6 +32,8 @@ class PlanIssue(Loose):
 class PlanCheck(Loose):
     approved: bool
     is_game: bool = False
+    modeled_game_assets: bool = False
+    art_targets: list[str] = Field(default_factory=list)
     browser_replay: BrowserReplay | None = None
     issues: list[PlanIssue] = []
 

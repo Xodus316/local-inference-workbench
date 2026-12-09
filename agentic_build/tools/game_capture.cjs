@@ -1,6 +1,7 @@
 // Replays public inputs in a fixed Chromium viewport and clock. No game code runs in Node.
 const fs = require('node:fs');
 const path = require('node:path');
+const {createHash} = require('node:crypto');
 const { chromium } = require('playwright');
 
 async function main() {
@@ -9,6 +10,8 @@ async function main() {
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 },
       deviceScaleFactor: 1, serviceWorkers: 'block' });
+    let scriptError;
+    page.on('pageerror', error => { scriptError ??= error; });
     page.setDefaultTimeout(5000);
     if (request.mockup) {
       await page.route(/^https?:/, route => route.abort());
@@ -26,6 +29,19 @@ async function main() {
     if (!entry.startsWith(project + path.sep)) throw Error('Entry outside project');
     const root = path.dirname(entry);
     const origin = 'http://game.test';
+    const resources = new Map();
+    function content(file) {
+      const name = path.relative(project, file).split(path.sep).join('/');
+      const digest = request.artOverrides?.[name];
+      if (digest && !/^[a-f0-9]{64}$/.test(digest)) throw Error('Invalid comparison digest');
+      const body = fs.readFileSync(digest ? path.join('.agentic/in/art-override', digest) : file);
+      if (!request.measure) {
+        const sha = createHash('sha256').update(body).digest('hex');
+        if (digest && digest !== sha) throw Error('Comparison asset changed');
+        resources.set(name, {sha256:sha, drawn:false});
+      }
+      return body;
+    }
     // Serve static assets from the actual entry directory, including ES modules, without an external server.
     const types = {'.html':'text/html', '.htm':'text/html', '.js':'text/javascript', '.mjs':'text/javascript',
       '.css':'text/css', '.svg':'image/svg+xml', '.json':'application/json', '.wasm':'application/wasm'};
@@ -38,7 +54,9 @@ async function main() {
         if (!file.startsWith(root + path.sep) || !fs.statSync(file).isFile() ||
             path.relative(root, file).split(path.sep).some(s => s.startsWith('.'))) return route.abort();
       } catch { return route.fulfill({ status: 404, body: '' }); }
-      return route.fulfill({ path: file, contentType: types[path.extname(file).toLowerCase()] });
+      const body = content(file);
+      return route.fulfill({ body, contentType: types[path.extname(file).toLowerCase()] ||
+        ({'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif','.avif':'image/avif'})[path.extname(file).toLowerCase()] || 'application/octet-stream' });
     });
     await page.addInitScript(() => {
       let seed = 1729;
@@ -66,22 +84,50 @@ async function main() {
       }));
       await performInputs(page, request.shots, ms => page.waitForTimeout(ms));
       await page.evaluate(() => { window.__captureInputsFinished = true; });
-      fs.writeFileSync('.agentic/out/pacing.json', JSON.stringify(await pacing));
+      const sample = await pacing;
+      if (scriptError) throw scriptError;
+      fs.writeFileSync('.agentic/out/pacing.json', JSON.stringify(sample));
       return;
     }
     await page.route(startUrl, route => route.fulfill({contentType: 'text/html', body: '<!doctype html>'}), {times: 1});
+    await page.addInitScript(() => {
+      const used = new Set();
+      window.__gameReviewDrawn = used;
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function(source,...args) {
+        const result = draw.call(this,source,...args);
+        if (source instanceof HTMLImageElement) used.add(source.currentSrc || source.src);
+        return result;
+      };
+    });
     await page.goto(startUrl);
     await page.clock.install({ time: new Date('2025-01-01T00:00:00Z') });
     await page.clock.pauseAt(new Date('2025-01-01T00:00:01Z'));
-    await page.setContent(fs.readFileSync(entry, 'utf8'), {waitUntil: 'load'});
+    await page.setContent(content(entry).toString('utf8'), {waitUntil: 'load'});
     let index = 0;
+    const drawn = new Set();
+    async function snapshot(name) {
+      await page.screenshot({path: '.agentic/out/' + name});
+      const images = await page.evaluate(() => [...window.__gameReviewDrawn,
+        ...Array.from(document.images).filter(img => img.naturalWidth && img.checkVisibility() &&
+          img.getBoundingClientRect().width > 0).map(img => img.currentSrc)]);
+      for (const url of images) drawn.add(url);
+    }
     await performInputs(page, request.shots, ms => page.clock.runFor(ms), async () => {
-      await page.screenshot({ path: '.agentic/out/frame-' + (++index) + '.png' });
+      await snapshot('frame-' + (++index) + '.png');
     });
     for (let n = 1; n <= 6; n++) {
       await page.clock.runFor(150);
-      await page.screenshot({ path: '.agentic/out/motion-' + n + '.png' });
+      await snapshot('motion-' + n + '.png');
     }
+    if (scriptError) throw scriptError;
+    for (const value of drawn) {
+      if (!value || !value.startsWith(origin + '/')) continue;
+      const file = path.join(root, decodeURIComponent(new URL(value).pathname));
+      const item = resources.get(path.relative(project,file).split(path.sep).join('/'));
+      if (item) item.drawn = true;
+    }
+    fs.writeFileSync('.agentic/out/art-usage.json',JSON.stringify(Object.fromEntries(resources)));
   } finally { await browser.close(); }
 }
 

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 from .config import Config, ModelProfile
-from .models import Endpoint
+from .models import Endpoint, docker
 from .runner import DockerRunner
 
 PROVIDER, AGENT = "agentic", "agentic"
@@ -96,6 +96,8 @@ def opencode_config(task: Task, worktree_prefix: str = "") -> dict:
                        "external_directory": "deny", "edit": _worktree_rules(task.edit, worktree_prefix),
                        "bash": "allow" if task.bash else "deny"},
     }
+    if task.role == "game_artist" and task.extra.get("web_research"):
+        config["permission"].update(websearch="allow", webfetch="allow")
     if task.extra.get("reply_only"):
         config["permission"] = {"*": "deny"}
         config["agent"][AGENT]["tools"] = {"*": False}
@@ -201,10 +203,24 @@ class OpenCodeAgent:
     def __init__(self, config: Config, run_id: str):
         self.config, self.run_id = config, run_id
         self.sequence = 0
+        self._artist_image = None
+
+    def artist_image(self):
+        """Install Blender once in an artist-only layer on the configured game toolchain."""
+        if self._artist_image is None:
+            base = self.config.sandbox.image
+            image_id = docker("image", "inspect", "--format", "{{.Id}}", base).split(":")[-1]
+            tag = f"agentic-game-art:{image_id[:24]}-v1"
+            docker("build", "--quiet", "--build-arg", f"GAME_BASE={base}", "-t", tag,
+                   str(Path(__file__).parent / "tools" / "game_artist"), timeout=900)
+            self._artist_image = tag
+        return self._artist_image
 
     def argv(self, task: Task, worktree_prefix: str = "") -> tuple[list[str], dict]:
         sandbox = self.config.sandbox
         settings = {"OPENCODE_CONFIG_CONTENT": json.dumps(opencode_config(task, worktree_prefix)), **OPENCODE_ENV}
+        if task.role == "game_artist" and task.extra.get("web_research") and not task.extra.get("reply_only"):
+            settings["OPENCODE_ENABLE_EXA"] = "1"
         if task.profile.output_tokens > 32000:  # OpenCode clamps output to 32,000 tokens otherwise
             settings["OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX"] = str(task.profile.output_tokens)
         run = ["run", "--format", "json", "--title", task.title, "--agent", AGENT,
@@ -220,7 +236,8 @@ class OpenCodeAgent:
                     "-e", "XDG_CONFIG_HOME=/tmp/agentic-home/config", "-e", "XDG_CACHE_HOME=/tmp/agentic-home/cache",
                     *[item for name in names for item in ("-e", name)],
                     *[f"--mount={m}" for m in sandbox.extra_mounts],
-                    "--entrypoint=/usr/local/bin/opencode", sandbox.image, *run, "--dir", "/work"]
+                    "--entrypoint=/usr/local/bin/opencode",
+                    self.artist_image() if task.extra.get("modeled_assets") else sandbox.image, *run, "--dir", "/work"]
             env = {**os.environ, **settings}
             if task.endpoint.api_key_env and task.endpoint.api_key:
                 env[task.endpoint.api_key_env] = task.endpoint.api_key

@@ -26,6 +26,20 @@ def png(color):
 
 
 class GameEvidenceTests(unittest.TestCase):
+    def test_artist_frames_use_original_pixel_hash_and_current_revision(self):
+        from types import SimpleNamespace
+        import hashlib
+        with TemporaryDirectory() as directory:
+            run = SimpleNamespace(dir=Path(directory))
+            data = png("green")
+            (run.dir / "combat.png").write_bytes(data)
+            item = {"label":"Weapons exchange", "path":"combat.png", "sha256":hashlib.sha256(data).hexdigest()}
+            state = {"next":"game_revision","visual_evidence":{"first-pass":{"images":[item]}}}
+            self.assertEqual(game_review.artist_frames(run,state),[("first-pass — Weapons exchange",data)])
+            (run.dir / "combat.png").write_bytes(png("red"))
+            with self.assertRaisesRegex(ValueError,"changed after capture"):
+                game_review.artist_frames(run,state)
+
     def test_build_request_freezes_reference_pixels_outside_text_prompt(self):
         payload = {"label": "Camera", "png_base64": base64.b64encode(png("navy")).decode()}
         request = Request(prompt="Build a game", mode="build", visual_references=[payload])
@@ -73,6 +87,7 @@ class GameEvidenceTests(unittest.TestCase):
                         (cwd/f".agentic/out/frame-{n}.png").write_bytes(png((0, n, 90)))
                     for n in range(1, 7):
                         (cwd/f".agentic/out/motion-{n}.png").write_bytes(png((0, 10*n, 90)))
+                    (cwd/".agentic/out/art-usage.json").write_text("{}")
                 return CommandResult(command, 0, "")
 
         interrupted = False

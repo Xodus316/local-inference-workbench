@@ -1,4 +1,6 @@
 """Owned native Seppia server and release-matched CPU chat renderer for General."""
+import base64
+import hashlib
 import json
 from pathlib import Path
 from queue import Empty, Queue
@@ -16,6 +18,7 @@ from strata_backend import OriginalTerminalBridge, file_hash
 
 MODEL = "qwen4-35b-a3b-ud-iq4-xs"
 CONTEXT = 200000
+PROJECTOR_SHA256 = "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"
 
 
 def listening_pid(port):
@@ -30,6 +33,7 @@ def listening_pid(port):
 
 class Bridge(OriginalTerminalBridge):
     sample_effort = "high"
+    artist_frames = ()
 
     def get(self, path):
         with urlopen(self._identity["upstream_endpoint"] + path, timeout=5) as response:
@@ -46,13 +50,44 @@ class Bridge(OriginalTerminalBridge):
         with self.renderer_lock:
             self.renderer.stdin.write(json.dumps(body, ensure_ascii=True) + "\n")
             self.renderer.stdin.flush()
-            return int(self.renderer.stdout.readline())
+            count = int(self.renderer.stdout.readline())
+            return count + getattr(self, "_image_token_delta", 0)
 
     def _forward(self, handler, body, result, started):
-        for event in super()._forward(handler, body, result, started):
-            if event.strip() == b"data: [DONE]":
-                result["seppia_timing"] = self.settled_timing(result["usage"])
-            yield event
+        self._image_token_delta = 0
+        if self.artist_frames and result.get("stage") == "agentic_game_artist":
+            from native_adapter import is_opencode_compaction
+            message = None
+            for candidate in body["messages"]:
+                if candidate.get("role") != "user":
+                    continue
+                # After a context summary the original prompt marker may be gone.
+                # Keep the most recent user turn as the fallback anchor.
+                message = candidate
+                content = candidate.get("content")
+                parts = [{"type":"text", "text":content}] if isinstance(content, str) else list(content or ())
+                if any(isinstance(p, dict) and "[Game art screenshots]" in str(p.get("text","")) for p in parts):
+                    break
+            if message is not None and not is_opencode_compaction(body):
+                receipts = []
+                for label, data in self.artist_frames:
+                    width = int.from_bytes(data[16:20], "big")
+                    height = int.from_bytes(data[20:24], "big")
+                    # The bounded game frames are below the native resize threshold.
+                    # Replace the CPU chat template's one image placeholder with 32px vision tiles.
+                    self._image_token_delta += ((width+31)//32)*((height+31)//32)-1
+                    parts += [{"type":"text","text":label},
+                              {"type":"image_url","image_url":{"url":"data:image/png;base64,"+base64.b64encode(data).decode("ascii")}}]
+                    receipts.append({"label":label,"sha256":hashlib.sha256(data).hexdigest()})
+                message["content"] = parts
+                result["artist_screenshots"] = receipts
+        try:
+            for event in super()._forward(handler, body, result, started):
+                if event.strip() == b"data: [DONE]":
+                    result["seppia_timing"] = self.settled_timing(result["usage"])
+                yield event
+        finally:
+            self._image_token_delta = 0
 
     def settled_timing(self, usage):
         # The SSE handler can send DONE before the engine publishes last_request.
@@ -80,6 +115,8 @@ class Backend:
         self.counter = Path(pin["renderer"])
         self.draft = Path(pin["drafter_directory"])
         self.target = Path(pin["weights"][0]["path"])
+        self.projector = self.target.parent.parent / "Qwen4-35B-A3B-vision" / "mmproj-F16.gguf"
+        self.vision_enabled = self.projector.is_file()
         files = [{key: row[key] for key in ("name", "size_bytes", "sha256")} for row in pin["weights"]]
         if (len(files) != 2 or len({r["name"] for r in files}) != 2
                 or digest({"files": sorted(files, key=lambda r: r["name"])}) != pin["model_manifest_sha256"]
@@ -96,6 +133,8 @@ class Backend:
 
     def verify_assets(self):
         files = [(self.exe, self.pin["native_executable_sha256"]), (self.counter, self.pin["cpu_renderer_sha256"])]
+        if self.vision_enabled:
+            files.append((self.projector, PROJECTOR_SHA256))
         for row in self.pin["weights"]:
             path = Path(row["path"])
             if path.stat().st_size != row["size_bytes"]:
@@ -129,7 +168,8 @@ class Backend:
             self._start_renderer(cancel, deadline)
             command = [str(self.exe), "serve", str(self.target), "--host", "127.0.0.1", "--port", str(self.port),
                        "--model-id", MODEL, "--ctx", str(CONTEXT), "--quant", "kv=seal2", "--kv-host-budget", "off",
-                       "--kv-disk", "off", "--embed-host", "on", "--no-vision", "--drafter", "dflash2",
+                       "--kv-disk", "off", "--embed-host", "on",
+                       *(["--vision", str(self.projector)] if self.vision_enabled else ["--no-vision"]), "--drafter", "dflash2",
                        "--drafter-path", str(self.draft)]
             with (self.launch/"server.log").open("xb") as log:
                 process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,

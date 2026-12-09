@@ -114,6 +114,9 @@ class Limits(Strict):
     repair_rounds: int = Field(8, ge=1)
     no_progress_rounds: int = Field(3, ge=1)
     review_rounds: int = Field(2, ge=0)
+    game_shape_rounds: int = Field(3, ge=1, le=10)
+    game_finish_rounds: int = Field(3, ge=1, le=10)
+    game_silhouette_iou: float = Field(0.9, gt=0, le=1)
     disputes_per_test: int = Field(1, ge=0)
     output_fix_attempts: int = Field(1, ge=0)
     wall_clock_seconds: int = Field(7200, ge=60)
@@ -134,6 +137,7 @@ class GeneralDeployment(Strict):
 
 class Config(Strict):
     general_lineup: GeneralDeployment | None = None
+    game_artist_web_research: bool = True
     visual_references: list[VisualReference] = Field(default_factory=list, max_length=3)
     vision_model: str | None = None  # Installed local Ollama vision tag. Unset discovers a vision-capable tag.
     vision_port: int = Field(default=11434, ge=1, le=65535)

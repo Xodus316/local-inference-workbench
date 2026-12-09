@@ -24,14 +24,14 @@ from typing import Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from . import game_review, junit, outputs, prompts, work_units
+from . import game_art, game_fit, game_review, junit, outputs, prompts, work_units
 from .agents import OpenCodeAgent, SessionResult, Task
 from .config import Config
 from .models import GpuArbiter, ensure_network, make_servers
 from .runner import JUNIT, CommandResult, make as make_runner
 from .workspace import Workspace, matches
 
-STEPS = ("plan", "plan_check", "game_plan_capture", "implement", "game_baseline", "game_visuals", "game_feedback", "game_revision",
+STEPS = ("plan", "plan_check", "game_plan_capture", "implement", "game_baseline", "game_art_research", "game_visuals", "game_feedback", "game_shape_refine", "game_shape_review", "game_revision",
          "game_compare", "tester", "acceptance", "diagnose", "repair", "arbitrate", "review", "fix",
          "final", "stop")
 TOOLS = Path(__file__).resolve().parent / "tools"
@@ -279,6 +279,14 @@ class Run:
                 reply_only = True
                 limit = min(limit or self.config.limits.verdict_seconds, self.config.limits.verdict_seconds)
         endpoint = self.arbiter.ensure(name, role=role)
+        if role == "game_artist" and hasattr(self.arbiter, "attach_artist_frames"):
+            frames = game_review.artist_frames(self, state)
+            if self.arbiter.attach_artist_frames(name, frames):
+                state.setdefault("artist_vision", {})[f"{state['session_seq']+1}. {title}"] = self.arbiter.artist_vision
+                prompt += "\n[Game art screenshots] Inspect the attached reference and gameplay pixels directly before editing."
+            elif frames:
+                state.setdefault("artist_vision", {})[f"{state['session_seq']+1}. {title}"] = {"passed": False, "fallback": "reviewer only"}
+                prompt += "\nDirect vision unavailable. Use the host's review and measured evidence."
         state["session_seq"] += 1
         # A resumed step reruns with the sequence of its last checkpoint; never overwrite an earlier transcript
         while (self.dir / "sessions" / f"{state['session_seq']:03d}-{role}.jsonl").exists():
@@ -298,7 +306,9 @@ class Run:
                     bash=bash and self.shell, timeout=timeout,
                     steps=self.config.limits.session_steps, profile_name=name, profile=profile, endpoint=endpoint,
                     transcript=self.dir / "sessions" / f"{state['session_seq']:03d}-{role}.jsonl",
-                    extra={"reply_only": reply_only})
+                    extra={"reply_only": reply_only, "web_research": role == "game_artist" and
+                           self.config.game_artist_web_research, "modeled_assets": role == "game_artist" and
+                           state.get("modeled_game_assets", False)})
         if reply_only and self.config.general_lineup is not None:
             result = self.arbiter.run_reply(task, self.agent)
         else:
@@ -554,7 +564,8 @@ class Run:
                 self.stop(f"The plan still had {len(blockers)} blocker(s) after {self.config.limits.plan_revisions} revisions")
             state.update(plan_issues=blockers, next="plan")
             return
-        state.update(plan_issues=[], is_game=check.is_game, scaffold=state["head"],
+        state.update(plan_issues=[], is_game=check.is_game, modeled_game_assets=check.modeled_game_assets, scaffold=state["head"],
+                     art_targets=check.art_targets,
                      minor_findings=[{"stage": "plan", **i.model_dump()} for i in check.issues])
         if check.is_game and self.config.roles.game_artist:
             if check.browser_replay:
@@ -619,7 +630,7 @@ class Run:
             try:
                 images = game_review.capture(self, phase, replay=state.get("browser_replay"))
             except game_review.ReplayInputError as error:
-                key = {"first-pass": "game_visuals", "revised": "game_revision"}.get(phase)
+                key = game_art.pass_key(phase)
                 art = state.get(key, {})
                 if art.get("candidate") != state["head"] or art.get("base") == state["head"]:
                     raise
@@ -650,7 +661,19 @@ class Run:
             question += (f"\nMeasured real-time playback: {pacing['fps']:.1f} FPS on this revision and "
                          f"{pacing['baseline_fps']:.1f} FPS on the original implementation.")
         groups = [("Reference", state.get("reference_images")), ("Plan", state.get("planning_images"))]
-        groups += [(label, evidence[label]["images"]) for label in ("baseline", "first-pass", "revised") if label in evidence]
+        if state.get("art_research"):
+            groups.append(("Researched references",state["art_research"]))
+        prior = game_art.prior_phase(state, game_art.pass_key(phase))
+        for label in dict.fromkeys(("baseline", prior, phase)):
+            if label in evidence:
+                groups.append((label, evidence[label]["images"]))
+                studies = game_art.saved(self,label).get("studies")
+                if studies:
+                    groups.append((label + " studies", studies))
+        fit = game_art.saved(self,phase).get("fit", {})
+        if fit:
+            record["fit"] = fit
+            question += game_fit.feedback(fit)
         if "review" not in record:
             record["review"] = game_review.critique(self, phase, groups, question)
             self.save()
@@ -660,6 +683,8 @@ class Run:
         question = "Give the artist three concrete improvements to align this game with the visual targets at default zoom."
         try:
             self._review_game_frames(state, "baseline", question)
+        except game_review.ReplayAssetError:
+            raise
         except game_review.ReplayInputError as error:
             if state.get("replay_corrected"):
                 raise
@@ -676,41 +701,197 @@ class Run:
             state["replay_corrected"] = True
             self.save()
             self._review_game_frames(state, "baseline", question)
+        state["next"] = ("game_art_research" if state.get("modeled_game_assets") and
+                         self.config.game_artist_web_research else "game_visuals")
+
+    def step_game_art_research(self,state):
+        result = self.session(state,"game_artist","Gather visual references",
+            "Inspect the supplied reference images and planning target. If they leave gaps, use websearch "
+            "and webfetch to find primary visual references for the important subjects, proportions, side or "
+            "rear views, colors and surface detail. Download up to three useful reference images with the "
+            "shell and convert each to a still PNG under 4 MB in .agentic/out. Write .agentic/out/art-research.json "
+            'as {"images":[{"path":"reference.png","label":"What this view shows","source":"https://..."}]}. '
+            "Use an empty list if supplied references suffice or lookup fails. Do not edit the game. "
+            "The host attaches those actual images to your modeling session.","readonly",bash=True)
+        state["art_research"] = game_review.researched_images(self)
+        self.event("game_art_research",{"images":state["art_research"],"session":result.reason})
         state["next"] = "game_visuals"
 
     def step_game_feedback(self, state):
-        self._review_game_frames(state, "first-pass", "Compare matching scenes after the first art pass. Give up to three specific, prioritized changes for one revision. Check silhouettes, effects across frames and HUD readability.")
+        question = "Compare matching scenes after the first art pass. Give up to three specific, prioritized changes for one revision. Check silhouettes, effects across frames and HUD readability."
+        if state.get("modeled_game_assets"):
+            question += (" Compare the untextured forms to the reference views. Identify mismatched proportions "
+                         "and the weakest angle. End with SHAPE: REFINE if another modeling pass is warranted, "
+                         "otherwise SHAPE: READY.")
+        notes = self._review_game_frames(state,"first-pass",question)
+        if state.get("modeled_game_assets"):
+            first = game_art.saved(self,"first-pass")
+            score = game_fit.weakest(first.get("fit", {}))
+            if ("SHAPE: READY" not in notes.upper() or not first.get("geometry")
+                    or score is not None and score < self.config.limits.game_silhouette_iou):
+                state["next"] = "game_shape_refine"
+                return
+            state["shape_phase"] = "first-pass"
+            state["shape_outcome"] = "ready"
+        state["next"] = "game_revision"
+
+    def step_game_shape_refine(self,state):
+        self.step_game_visuals(state,refine=True)
+
+    def step_game_shape_review(self,state):
+        attempt = state.get("shape_round", 0) + 1
+        phase = "shape-refined" if attempt == 1 else f"shape-refined-{attempt}"
+        prior = state.get("shape_phase", "first-pass")
+        notes = self._review_game_frames(state, phase,
+            f"Compare {prior} (incumbent) and {phase} (candidate) against the same references. "
+            "Consider negative space, proportion, landmarks and the worst view. Give actionable corrections. "
+            "End with two lines. KEEP: REFINED or KEEP: FIRST (incumbent), then SHAPE: READY or SHAPE: REFINE.")
+        before = game_art.saved(self, prior)
+        candidate = game_art.saved(self, phase)
+        old = game_fit.weakest(before.get("fit", {}))
+        new = game_fit.weakest(candidate.get("fit", {}))
+        better = "KEEP: REFINED" in notes.upper() or not before.get("geometry")
+        if old is not None and old != new:
+            better = new is not None and new > old
+        failed = state.get("game_shape", {}).get("status", "").startswith("restored")
+        if failed or not candidate.get("geometry") or state["visual_evidence"].get(phase, {}).get("pacing", {}).get("severe_slowdown"):
+            better = False
+        if better:
+            state["shape_phase"] = phase
+        else:
+            revision = state["visual_evidence"][prior]["revision"]
+            self.workspace.restore(self.workspace.changed_paths(revision),revision)
+            self.commit(state,"Retain the closer reference shape for finishing")
+            state["shape_phase"] = prior
+        state["shape_round"] = attempt
+        score = new if better else old
+        needs_work = (failed or "SHAPE: REFINE" in notes.upper() or not (candidate if better else before).get("geometry")
+                      or score is not None and score < self.config.limits.game_silhouette_iou)
+        if needs_work and attempt < self.config.limits.game_shape_rounds:
+            state.update(next="game_shape_refine", art_retry_notes=notes)
+            return
+        state.pop("art_retry_notes", None)
+        state["shape_outcome"] = "ready" if "SHAPE: READY" in notes.upper() else "selected"
+        if needs_work:
+            state["shape_outcome"] = "limit reached"
         state["next"] = "game_revision"
 
     def step_game_compare(self, state):
-        if "frame_rate_fallback" not in state:
-            self._review_game_frames(state, "revised", "Compare the same moments across revisions. State which requested improvements are visible and which remain unresolved.")
+        if "frame_rate_fallback" not in state and "selected_art_phase" not in state:
+            attempt = state.get("finish_round", 0) + 1
+            phase = "revised" if attempt == 1 else f"revised-{attempt}"
+            prior = game_art.prior_phase(state, "game_revision")
+            notes = self._review_game_frames(state, phase,
+                f"Compare {prior} (incumbent) to {phase} (candidate) at matching moments. Check surface "
+                "detail, lighting, reference fidelity and UI. Name specific remaining corrections. End with "
+                "KEEP: CANDIDATE or KEEP: PRIOR, then FINISH: READY or FINISH: REFINE for the selected result.")
             evidence = state["visual_evidence"]
-            if evidence["revised"].get("pacing", {}).get("severe_slowdown"):
-                previous = "baseline" if evidence["first-pass"].get("pacing", {}).get("severe_slowdown") else "first-pass"
+            state["finish_round"] = attempt
+            if evidence[phase].get("pacing", {}).get("severe_slowdown"):
+                previous = "baseline" if evidence[prior].get("pacing", {}).get("severe_slowdown") else prior
                 state["frame_rate_fallback"] = {"phase": previous, "revision": evidence[previous]["revision"]}
-                self.save()
+                state["finish_outcome"] = "frame rate rollback"
+            else:
+                failed = state["game_revision"]["status"].startswith("restored")
+                if failed or "KEEP: PRIOR" in notes.upper():
+                    revision = evidence[prior]["revision"]
+                    changed = self.workspace.changed_paths(revision)
+                    if changed:
+                        self.workspace.restore(changed, revision)
+                        self.commit(state, "Retain the stronger game art checkpoint")
+                    state["finish_phase"] = prior
+                else:
+                    state["finish_phase"] = phase
+                refine = (failed or "FINISH: REFINE" in notes.upper()
+                          or state.get("modeled_game_assets") and state["finish_phase"] == state.get("shape_phase", "first-pass"))
+                if refine and attempt < self.config.limits.game_finish_rounds:
+                    state.update(next="game_revision", art_retry_notes=notes)
+                    return
+                state["finish_outcome"] = "ready" if "FINISH: READY" in notes.upper() else "selected"
+                if refine:
+                    state["finish_outcome"] = "limit reached"
+                state["selected_art_phase"] = state["finish_phase"]
+            self.save()
         if fallback := state.get("frame_rate_fallback"):
             changed = self.workspace.changed_paths(fallback["revision"])
             if changed:
                 self.workspace.restore(changed, fallback["revision"])
                 self.commit(state, "Restore game after confirmed frame-rate regression")
             state["game_revision"]["status"] = f"restored {fallback['phase']} after repeated frame-rate regression"
+        selected = state.get("frame_rate_fallback", {}).get("phase", state.get("selected_art_phase", "revised"))
+        state["selected_art_phase"] = selected
+        state["approved_game_art"] = game_art.saved(self,selected)
+        state["game_art_clips"] = game_art.compare(self,state.get("browser_replay"),selected,
+                                                 state["visual_evidence"][selected]["images"])
+        selected_pins = game_art.pins(state["approved_game_art"])
+        if selected_pins["assets"] or selected_pins["geometry"]:
+            path = self.workspace.path/game_art.LOCK
+            if path.exists():
+                game_art.local(self.workspace.path,game_art.LOCK)
+            path.write_text(json.dumps(selected_pins,sort_keys=True,indent=2)+"\n",encoding="utf8")
+            if self.workspace.changed_paths(state["head"]):
+                self.commit(state,"Pin reviewed game art for playback and future builds")
+        state["art_review_head"] = state["head"]
         state["next"] = "acceptance" if state["acceptance_hash"] else "tester"
 
     def step_game_revision(self, state):
         self.step_game_visuals(state, revision=True)
 
-    def step_game_visuals(self, state, revision=False):
+    def step_game_visuals(self, state, revision=False, refine=False):
         pending = state.get("visuals_awaiting_gates")
         if pending is None:
             base = state["head"]
             prompt = prompts.game_visuals(self.config)
+            if game_art.saved(self,"baseline").get("protected"):
+                prompt += "\nPreserve previously approved companion assets. The plan's allowed revisions to locked IDs are " + json.dumps(state.get("art_targets",[]))
+            prompt += ("\nUse stable IDs and runtime paths for recurring subjects. For separate or procedural assets, "
+                       "write game-art.json in the project root with assets mapping subject IDs to their actual "
+                       "project-relative runtime files. A shared atlas or procedural module is one comparison unit. "
+                       "Keep other subjects on their selected versions. Inspect the real scene at normal zoom.")
+            if self.config.game_artist_web_research:
+                prompt += ("\nUse websearch and webfetch when extra references would help. Seek primary photographs, "
+                           "measured views or style guides. Inspect image pixels, record the source URLs and keep "
+                           "research material separate from shipped art. If research is unavailable, use the saved references.")
+            if state.get("modeled_game_assets"):
+                game_review.stage_references(self,state)
+                shutil.copyfile(TOOLS/"game_surface.py", self.workspace.agentic/"in/game_surface.py")
+                prompt += ("\nReusable Blender helpers in .agentic/in/game_surface.py: profile(stations) interpolates "
+                           "ordered sections, patch(surface, bounds, rows=32, columns=6, lift=0, reverse=False) "
+                           "samples a callable (u,v)->xyz over (u,v_min,v_max) rows with normal offsets. "
+                           "mesh(name, vertices, faces, material=..., thickness=...) creates an editable object. "
+                           "Use them for curved forms, bevel bands, overlapping details and repeated patterns where useful. "
+                           "Copy the helper into project source if the exported build scripts import it later. "
+                           "Build raised detail before geometry lock. Use materials for subsequent surface changes.")
+                if not revision:
+                    prompt += ("\nFor each comparable view add reference_mask and render_mask PNG paths to the study. "
+                               "Isolate one subject per view, white on black or opaque on transparent. Trace the original "
+                               "reference once, preserve that mask and label across passes, and render the actual model "
+                               "from the same angle. Include internal openings. For ambiguous angles explain why a "
+                               "measurement would be unreliable and supply visual studies instead.")
+                prompt += ("\nUse Blender in background mode to build or refine the game's important modeled assets. "
+                           "Use .agentic/in/art-references.json and its local PNGs when present to make your comparison studies. "
+                           "Keep an editable model and a deterministic export at the game's camera and scale. "
+                           "In game-art.json include geometry mapping each modeled subject ID to its editable .blend "
+                           "file, and studies as a list of {label,path,source} records. Each study PNG "
+                           "should place the reference beside a matching untextured model view. Include source URLs "
+                           "for external references. Use the game's coordinate, scale and animation conventions.")
+                prompt += ("\nFinish the checkpointed shapes with reference-matched color, materials, lighting and "
+                           "surface detail. Preserve the evaluated meshes and use those files for the final render. "
+                           "Check close-ups and replay-size silhouettes, lighting and action."
+                           if revision else "\nPrioritize form first. Match proportions and silhouette from multiple "
+                           "views, including the hardest angle. Integrate the shapes into the playable scene now.")
+                prompt += "\nFor headless Cycles rendering in the provided Docker image, disable scene.cycles.use_denoising."
+                if refine:
+                    prompt += "\nCorrect the mismatches in the selected clay study and render the same views again."
             evidence = state.get("visual_evidence", {})
             if evidence:
+                prior = game_art.prior_phase(state, "game_revision" if revision else "game_shape" if refine else "game_visuals")
+                prompt += game_fit.feedback(evidence[prior].get("fit", {}))
+                if (revision or refine) and state.get("art_retry_notes"):
+                    prompt += "\nLast comparison and requested corrections:\n" + state["art_retry_notes"]
                 prompt += "\nImage review of your current build and the planning targets:\n" + evidence[
-                    "first-pass" if revision else "baseline"]["review"]["notes"]
-                pacing = evidence["first-pass" if revision else "baseline"].get("pacing")
+                    prior]["review"]["notes"]
+                pacing = evidence[prior].get("pacing")
                 if pacing and pacing["severe_slowdown"]:
                     prompt += (f"\nRepair the measured rendering regression before other visual changes. Real-time "
                                f"Chromium playback fell from {pacing['baseline_fps']:.1f} FPS to {pacing['fps']:.1f} "
@@ -723,10 +904,14 @@ class Run:
                 prompt += ("\nYou can measure real-time playback with the host's fixed viewport and controls: "
                            "run `node .agentic/in/game_capture.cjs` and inspect `.agentic/out/pacing.json`. "
                            "Compare that FPS with the implementation baseline before finishing.")
-            if revision and state["game_visuals"].get("replay_error"):
-                prompt += "\nThe host restored the last working controls. Preserve this replay input:\n" + state["game_visuals"]["replay_error"]
+            if revision or refine:
+                last = state.get("game_revision") or state.get("game_shape") or state["game_visuals"]
+                if last.get("replay_error"):
+                    prompt += "\nThe host restored the last working controls. Preserve this replay input:\n" + last["replay_error"]
+                if last.get("gate_error"):
+                    prompt += "\nThe host restored the last passing build. Fix this failure:\n" + last["gate_error"]
             result = self.session(state, "game_artist", "Revise game from screenshot feedback" if revision else
-                                  "Improve game graphics and UI", prompt, "game_visuals", bash=True)
+                                  "Refine reference geometry" if refine else "Improve game graphics and UI", prompt, "game_visuals", bash=True)
             candidate = base
             if self.workspace.changed_paths(base):
                 candidate = self.commit(state, "Checkpoint game graphics and UI changes")
@@ -744,13 +929,14 @@ class Run:
                 self.workspace.restore(self.workspace.changed_paths(pending["base"]), pending["base"])
                 self.commit(state, "Restore implementation after failed game graphics checks")
                 self.event("game_visuals_gate_failed", {"feedback": feedback})
+                pending["gate_error"] = feedback[-2000:]
                 status = "restored implementation after failed host checks"
-        result_key = "game_revision" if revision else "game_visuals"
+        result_key = "game_revision" if revision else "game_shape" if refine else "game_visuals"
         state[result_key] = {**pending, "status": status, "model": self.config.roles.game_artist}
         self.event("game_visuals_result", state[result_key])
         del state["visuals_awaiting_gates"]
         if state.get("visual_evidence"):
-            state["next"] = "game_compare" if revision else "game_feedback"
+            state["next"] = "game_compare" if revision else "game_shape_review" if refine else "game_feedback"
         else:
             state["next"] = "acceptance" if state["acceptance_hash"] else "tester"
 
@@ -1066,12 +1252,30 @@ class Run:
                                  "suite_unchanged": intact}
         lint_text, lint_findings = self.lint()
         results["lint"] = {"passed": not lint_findings}
+        art = state.get("approved_game_art") or {}
+        art_error = ("The modeled art pass did not deliver reviewed geometry and reference studies"
+                     if state.get("is_game") and state.get("modeled_game_assets") and self.config.roles.game_artist
+                     and not (art.get("geometry") and art.get("studies")) else "")
+        if art.get("assets") or art.get("geometry"):
+            try:
+                delivery = game_review.capture(self,"delivery",replay=state.get("browser_replay"))
+                game_art.verify(art,game_art.saved(self,"delivery"),locked=True)
+                lock = game_art.local(self.workspace.path,game_art.LOCK)
+                if game_art.read_json(lock) != game_art.pins(art):
+                    raise game_art.AssetMismatch("Delivery lost the selected game art lock")
+                if self.workspace.changed_paths(state.get("art_review_head") or state["head"]):
+                    state["game_art_clips"] = game_art.compare(self,state.get("browser_replay"),"delivery",delivery)
+            except (game_review.ReplayInputError, game_art.AssetMismatch) as error:
+                art_error = str(error)
+            results["game_art"] = {"passed":not art_error, "detail":art_error}
         blocking = state["open_findings"]
-        complete = ok and accepted and not lint_findings and not blocking
+        complete = ok and accepted and not lint_findings and not blocking and not art_error
         reasons = [] if complete else [r for r, bad in (("own build or developer tests fail", not ok),
                                                         ("acceptance tests fail or changed", not accepted),
                                                         ("linters fail", bool(lint_findings)),
                                                         (f"{len(blocking)} blocker/major review finding(s) remain", bool(blocking))) if bad]
+        if art_error:
+            reasons.append(art_error)
         state["stop_reason"] = None if complete else "; ".join(reasons)
         self.finish(state, "completed" if complete else "incomplete", results)
 
@@ -1087,8 +1291,11 @@ class Run:
                   "elapsed_seconds": state["elapsed_seconds"], "final_commit": self.workspace.head()}
         if "game_visuals" in state:
             report["game_visuals"] = state["game_visuals"]
+            for key in ("artist_vision", "shape_outcome", "finish_outcome", "selected_art_phase", "shape_round", "finish_round"):
+                if key in state:
+                    report[key] = state[key]
             report["visual_review_status"] = "compared" if "review" in state.get("visual_evidence", {}).get("revised", {}) else "no completed pixel comparison"
-            for key in ("game_revision", "reference_images", "reference_review", "planning_images", "browser_replay", "visual_evidence", "frame_rate_fallback"):
+            for key in ("game_revision", "reference_images", "reference_review", "planning_images", "browser_replay", "visual_evidence", "frame_rate_fallback", "approved_game_art", "game_art_clips", "art_research", "shape_phase"):
                 if key in state:
                     report[key] = state[key]
         state["report"] = report
@@ -1110,7 +1317,24 @@ def render(report: dict) -> str:
         if "game_revision" in report:
             lines.append(f"- Graphics revision: {report['game_revision']['status']}")
         lines.append(f"- Screenshot review: {report.get('visual_review_status', 'unavailable')}")
+        for title, check in report.get("artist_vision", {}).items():
+            lines.append(f"- {title} · direct vision {'verified' if check['passed'] else 'unavailable, reviewer only'}")
+        for stage in ("shape", "finish"):
+            if stage + "_outcome" in report:
+                lines.append(f"- {stage.title()} · {report[stage + '_outcome']} · {report.get(stage + '_round', 0)} revisions")
+        if "selected_art_phase" in report:
+            lines.append(f"- Selected art · {report['selected_art_phase']}")
+        shape = report.get("shape_phase")
+        if shape and not report["visual_evidence"][shape].get("fit"):
+            lines.append("- Shape selection used visual review only. No matched silhouette masks were available.")
+        for clip in report.get("game_art_clips", []):
+            if clip.get("path"):
+                lines.append(f"- [{clip['asset']} in the same scene, previous and selected]({clip['path']})")
+            else:
+                lines.append(f"- {clip['asset']} comparison unavailable: {clip['unavailable']}")
         for phase, entry in report.get("visual_evidence", {}).items():
+            for view, fit in entry.get("fit", {}).items():
+                lines.append(f"- {phase} · {view} silhouette overlap {fit['iou']:.1%}")
             if "review" in entry:
                 review = entry["review"]
                 lines.append(f"\n[{phase} comparison]({review['sheet']}) ({review['model']})\n\n{review['notes']}")

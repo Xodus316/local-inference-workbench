@@ -22,5 +22,5 @@ include = ["orchestrator*", "agentic_build*", "examples.hyperqwen"]
 
 [tool.setuptools.package-data]
 orchestrator = ["static/*"]
-agentic_build = ["examples/*.json", "examples/*.Dockerfile", "tools/*.cjs"]
+agentic_build = ["examples/*.json", "examples/*.Dockerfile", "tools/*.py", "tools/*.cjs", "tools/game_artist/Dockerfile"]
 "orchestrator.chat" = ["static/*"]
