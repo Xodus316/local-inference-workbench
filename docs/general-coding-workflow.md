@@ -1,8 +1,25 @@
-# General coding with Agentic Build
+# General coding with Agentic Build v2
 
-General coding uses Agentic Build for new projects. The planner writes observable acceptance criteria, the plan checker reviews them, and the implementer writes the application and developer tests. An independent model authors acceptance tests against the public specification. The host qualifies those tests against an empty project, freezes their contents, and runs them against the implementation. Repair, dispute arbitration, code review and final verification use the same run directory and Git history.
+General coding defaults to **Agentic Build v2** (`agentic_build_v2`, policy `agentic-build-v2`): a contract-first, phase-grouped workflow built directly on local OpenAI-compatible HTTP APIs and a thin host-controlled coding tool loop (no OpenCode binary required).
 
-## Graphics and UI for games
+## How the default workflow runs
+
+1. **Phase 1 — Verifier (`hyperqwen`, medium, 98K, 4K thinking budget):**
+   - Optional host-owned web/Exa documentation lookup (`planner_research`) runs once during planning and is cached across revisions.
+   - `plan_contract` emits `SPEC.md`, observable acceptance criteria (`AC-1..AC-n`), and minimal executable interface stubs (`contract_commit`).
+   - `plan_check` verifies the contract with a one-way blocker ratchet (prior minor issues cannot escalate to blockers on revision).
+   - `author_tests` writes black-box acceptance tests strictly against `contract_commit` (with app directories masked during test fixes). Host-side `red_check` compiles every test, enforces executable `AC-n` coverage, rejects vacuous passes and Python/JS test-author crashes, and freezes `tests/acceptance/`.
+2. **Phase 2 — Lead Builder (`seal2`, high, 200K) — 1 GPU swap from Phase 1:**
+   - `implement` runs a thin host tool loop (`list_files`, `read_file`, `search_text`, `write_file`, `edit_file`, `run_command`, `finish`) with tool-time `ScopePolicy`, `--tmpfs` masking of `tests/acceptance`, stuck-loop detection, and host-controlled auto-compaction at 75% of the context window.
+   - `acceptance` runs `build`, `dev_tests`, and the frozen acceptance suite in network-isolated Docker containers (`--network=none`) with automatic container cleanup on timeout.
+   - `repair` fixes failing checks with automatic rollback to `best_commit` on regressions. Repeated failures trigger `diagnose` with acceptance test source visibility so genuine test-side defects route cleanly to `arbitrate`.
+3. **Phase 3 — Arbitration, Code Review & Fix (`seal2`, high, 200K — 0 swaps from Phase 2):**
+   - `arbitrate` resolves test disputes strictly from `SPEC.md` and test source (`test_wrong` rulings reset per-test dispute quota, bounded by `max_arbitrations`).
+   - `review` runs in a fresh context over the full diff and lint output (`ReviewOutput` JSON schema enforced in both `response_format` and system prompt). Any `blocker`/`major` finding runs `fix` on the same warm model, re-runs `acceptance`, and finishes with `final` host gates (`report.json` and `report.md`).
+
+> Legacy `agentic-build-v1` (OpenCode + game graphics/Blender refinement) remains supported when selected explicitly via `"policy": "agentic-build-v1"` or a legacy v1 profile config.
+
+## Legacy graphics and UI for games (`agentic-build-v1`)
 
 1. **Planning.** The planner draws the intended game view in an SVG block in `SPEC.md`. The host renders it to `visual-evidence/planning/plan.png` before plan approval. Supply reference screenshots using the Workbench Build form, repeated CLI `--visual-reference path.png` arguments, or the Build request’s `visual_references` array of `{label, png_base64}` objects. The run keeps the original PNGs and a local vision reviewer describes them for the planner. Reference URLs and research captions remain text. A new game’s first gameplay screenshot comes after implementation.
 2. **Implementation and first art pass.** HyperInkling builds the game. For static browser games the plan checker specifies the entry page, public controls and three successive gameplay moments. The host replays them in Chromium at 1440 × 900 with a fixed clock and random seed, then samples another 900 ms of animation. The vision reviewer compares those images with the planning targets. Seal2 gets the written observations and edits the working game.
@@ -50,52 +67,49 @@ For a registered Blender file, the host opens the scene in background mode and f
 
 ## Run from the command line
 
-Install the repository with `python -m pip install .`. Provision Git, Docker, the Linux OpenCode executable, and the models in your project profile. Copy one of the example profiles and set its sandbox image, executable path, build command, developer tests and acceptance command for your project. The acceptance command writes JUnit XML to `{junit}`. Pick an agent image that excludes private evaluators. [Example profiles](../agentic_build/examples/) · [Model and sandbox setup](../agentic_build/README.md)
+Install the repository with `python -m pip install .`. Provision Git, Docker (for sandboxed project profiles), and your pinned local models. Copy one of the v2 example profiles ([two-model-python.config.json](../agentic_build_v2/examples/two-model-python.config.json) or [two-model-browser.config.json](../agentic_build_v2/examples/two-model-browser.config.json)) and configure its build, developer test, and acceptance commands. No OpenCode executable is needed for `agentic-build-v2`.
 
 ```powershell
-general-coding start --config project.agentic.json --run runs/example --prompt-file brief.txt --general-lineup state/general-lineup-pin.json
+general-coding start --config agentic_build_v2/examples/two-model-browser.config.json --run runs/example --prompt-file brief.txt --general-lineup state/general-lineup-pin.json
 general-coding status --run runs/example
 general-coding resume --run runs/example
 ```
 
-The optional lineup flag reads the installed deployment pin and verifies the model identities. Omitting it uses the models and roles in the project profile. The sandbox and gate commands come from that profile in both cases. Use `general-coding approve --run runs/example` if the profile requires approval of the plan. The application is in `runs/example/workspace`. The machine-readable verdict and human-readable report are in `report.json` and `report.md` at the run root.
+The optional `--general-lineup` (or `--lineup-pin`) flag reads `general-lineup-pin.json`, verifies model manifests, and defaults to **Phase 1 = `hyperqwen`**, **Phase 2 + Phase 3 = `seal2`** (while honoring any explicit role overrides such as `hyperinkling` or `gemma31-iq4`). Use `general-coding approve --run runs/example` if `approve_plan: true` is set. The delivered workspace is in `runs/example/workspace`, with machine-readable and human-readable reports in `report.json` and `report.md`.
 
-For a prepare/approve split, the existing General launcher takes the same project profile or the Workbench service configuration described below. The request JSON contains `mode` set to `build`, a `prompt`, and optionally `sources`. Preparation prints a manifest hash. Starting inference requires that hash and the execute flag.
+For a prepare/approve split, the General launcher accepts the same v2 profile or Workbench service configuration:
 
 ```powershell
-python examples/hyperqwen/general_workflow.py prepare --data runs/trial --config project.agentic.json --request request.json --pin state/general-lineup-pin.json
+python examples/hyperqwen/general_workflow.py prepare --data runs/trial --config agentic_build_v2/examples/two-model-browser.config.json --request request.json --pin state/general-lineup-pin.json
 python examples/hyperqwen/general_workflow.py start --data runs/trial --manifest-sha256 <printed-hash> --execute
 ```
 
 ## Workbench service and desktop
 
-Enable General in the service configuration and submit a normal Build request from the UI, `Runtime.prepare`, or `POST /api/runs`. Use absolute paths in a service configuration. The following fragment selects the pinned models. A deployment with its own model endpoints can omit `lineup_pin`.
+Enable General in the service configuration and submit a normal Build request from the UI, `Runtime.prepare`, or `POST /api/runs`. `"general_coding": {}` now selects **`agentic-build-v2`** automatically with the bundled Python profile. Use absolute paths in service configurations:
 
 ```json
 {
   "build": {
     "enabled": true,
     "general_coding": {
-      "policy": "agentic-build-v1",
-      "workflow_config": "/path/to/project.agentic.json",
+      "policy": "agentic-build-v2",
+      "workflow_config": "/path/to/project.v2.config.json",
       "lineup_pin": "/path/to/state/general-lineup-pin.json"
     }
   }
 }
 ```
 
-Preparation freezes the prompt, attachments, role profiles, project commands and installed agent image ID in the approval. The normal approval starts the run. Pauses take effect at a checkpoint. The result identifies the workspace and includes the final report and downloadable text files. Binary files and large outputs remain in the workspace. Set the service run timeout to accommodate the project. The engine also enforces the project profile's wall-clock and stage limits.
+Preparation freezes the prompt, attachments, role profiles, project commands, and Docker image ID in the approval. Pauses take effect at step boundaries. Existing approved `agentic-build-v1` and `general-coding-v1` runs retain their original engines. [Historical General v1 configuration and replay](general-coding-v1.md)
 
-For a new deployment, `"general_coding": {}` selects Agentic Build with the bundled Python example profile. Configure the profile for the project's language and installed models before running. Existing approved General v1 runs retain their original engine. When migrating an operator configuration, select `agentic-build-v1`, move the project checks into the Agentic profile, and prepare a new run. A separately provisioned trusted browser or reference evaluator can also be run against the final commit, as in the Starship trial. [Historical General v1 configuration and replay](general-coding-v1.md)
+## Default General coding lineup (`agentic-build-v2`)
 
-## Models used in the December trials
-
-| Step | Model |
+| Phase / Step | Default Model |
 |---|---|
-| Plan and independent acceptance tests | HyperQwen, medium |
-| Plan check and test disputes | Gemma 31B IQ4_XS, medium |
-| Implementation and developer tests | HyperInkling, high |
-| Repair, repeated-failure diagnosis and code review | Qwen4 on Seal2, high |
-| Build, test execution, suite integrity and final verdict | Host commands |
+| Phase 1: Plan, plan check & independent acceptance tests | HyperQwen (`hyperqwen`, medium, 98K, 4K thinking) |
+| Phase 2: Implementation, repair & repeated-failure diagnosis | Qwen4 on Seal2 (`seal2`, high, 200K) |
+| Phase 3: Dispute arbitration, code review & review fixes | Qwen4 on Seal2 (`seal2`, high, 200K — 0 GPU swaps from Phase 2) |
+| Red check, build, tests, suite integrity & final verdict | Host commands (`--network=none` Docker / local) |
 
-The speed trials measured the engine before the follow-up test-author fix. A separate live replay measured the fix at the feature checkpoint. [Results and limitations](agentic-build-results-2026-12-07.md)
+Optional 3-model overrides remain supported via `roles.builder` / `roles.phase3` (for example `hyperinkling` in Phase 2 or `gemma31-iq4` in Phase 3). [December 9 Agentic Build v2 trial results](agentic-build-v2-results-2026-12-09.md) · [Historical December 7 v1 results](agentic-build-results-2026-12-07.md)

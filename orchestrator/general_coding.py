@@ -12,7 +12,7 @@ POLICY='general-coding-v1'
 
 
 class AgenticCodingConfig(Record):
-    policy: Literal['agentic-build-v1'] = 'agentic-build-v1'
+    policy: Literal['agentic-build-v2', 'agentic-build-v1'] = 'agentic-build-v2'
     workflow_config: str | None = Field(default=None, min_length=1)
     lineup_pin: str | None = Field(default=None, min_length=1)
 

@@ -1,0 +1,221 @@
+"""Typed state and structured-output schemas for the v2 workflow."""
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class StrictSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# ---- Structured LLM output contracts -------------------------------------------------------------
+
+
+class FileEntry(StrictSchema):
+    path: str = Field(min_length=1, max_length=300)
+    content: str = Field(max_length=120_000)
+
+
+class AcceptanceCriterion(StrictSchema):
+    id: str = Field(pattern=r"^AC-\d+$")
+    description: str = Field(min_length=1, max_length=1000)
+    observable_check: str = Field(min_length=1, max_length=1000)
+
+
+class PlannerDocQueries(StrictSchema):
+    """Optional public documentation search queries proposed by the planner before drafting SPEC.md."""
+    queries: list[str] = Field(default_factory=list, max_length=4)
+
+    @field_validator("queries")
+    @classmethod
+    def _bounded_queries(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for q in value:
+            text = q.strip()
+            if not text:
+                continue
+            if len(text) > 400 or len(text.split()) > 60:
+                raise ValueError("Search query exceeds public query length bound")
+            if text not in cleaned:
+                cleaned.append(text)
+        return cleaned
+
+
+class PlanAndContract(StrictSchema):
+    """Planner output: concise spec plus executable interface stubs."""
+    goal: str = Field(min_length=1, max_length=2000)
+    stack_and_constraints: str = Field(min_length=1, max_length=2000)
+    public_interface: str = Field(min_length=1, max_length=8000)
+    acceptance_criteria: list[AcceptanceCriterion] = Field(min_length=1, max_length=30)
+    contract_files: list[FileEntry] = Field(default_factory=list, max_length=30)
+    non_goals: list[str] = Field(default_factory=list, max_length=20)
+
+    def render_spec_md(self) -> str:
+        lines = [
+            "# Specification",
+            "",
+            "## 1. Goal",
+            self.goal.strip(),
+            "",
+            "## 2. Stack and constraints",
+            self.stack_and_constraints.strip(),
+            "",
+            "## 3. Contract files",
+            *(f"- `{f.path}`" for f in self.contract_files),
+            "",
+            "## 4. Public interface",
+            self.public_interface.strip(),
+            "",
+            "## 5. Acceptance criteria",
+            *(f"- **{c.id}**: {c.description} *(Observable: {c.observable_check})*" for c in self.acceptance_criteria),
+            "",
+            "## 6. Non-goals",
+            *(f"- {item}" for item in (self.non_goals or ["None specified."])),
+            "",
+        ]
+        return "\n".join(lines)
+
+
+class PlanIssue(StrictSchema):
+    severity: Literal["blocker", "minor"]
+    criterion: str | None = None
+    problem: str = Field(min_length=1, max_length=1500)
+    suggestion: str = Field(default="", max_length=1500)
+    addresses_prior_blocker: str | None = None
+
+
+class PlanCheckResult(StrictSchema):
+    approved: bool
+    issues: list[PlanIssue] = Field(default_factory=list, max_length=30)
+
+
+class TestBatchOutput(StrictSchema):
+    files: list[FileEntry] = Field(min_length=1, max_length=15)
+    covered_criteria: list[str] = Field(min_length=1, max_length=30)
+    notes: str = Field(default="", max_length=2000)
+
+
+class Dispute(StrictSchema):
+    test: str = Field(min_length=1, max_length=400)
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class BuilderSummary(StrictSchema):
+    summary: str = Field(min_length=1, max_length=4000)
+    disputes: list[Dispute] = Field(default_factory=list, max_length=20)
+
+
+class DiagnosisOutput(StrictSchema):
+    hypothesis: str = Field(min_length=1, max_length=2000)
+    evidence: str = Field(min_length=1, max_length=2000)
+    route: Literal["repair", "dispute", "execution"]
+    tests: list[str] = Field(min_length=1, max_length=20)
+
+
+class Ruling(StrictSchema):
+    test: str = Field(min_length=1, max_length=400)
+    ruling: Literal["app_wrong", "test_wrong", "spec_ambiguous"]
+    explanation: str = Field(min_length=1, max_length=2000)
+    clarification: str = Field(default="", max_length=1000)
+
+
+class ArbitrationOutput(StrictSchema):
+    rulings: list[Ruling] = Field(min_length=1, max_length=20)
+
+
+class ReviewFinding(StrictSchema):
+    severity: Literal["blocker", "major", "minor"]
+    file: str = Field(default="", max_length=300)
+    line: int | None = None
+    issue: str = Field(min_length=1, max_length=2000)
+    fix: str = Field(default="", max_length=2000)
+
+
+class ReviewOutput(StrictSchema):
+    findings: list[ReviewFinding] = Field(default_factory=list, max_length=40)
+
+
+# ---- Durable typed workflow state ----------------------------------------------------------------
+
+
+class FailureSnapshot(BaseModel):
+    round: int
+    failing_count: int
+    failing_ids: list[str] = Field(default_factory=list)
+    commit: str
+    rolled_back: bool = False
+
+
+class WorkflowState(BaseModel):
+    """Typed, serializable state persisted to state.json after every workflow step."""
+    run_id: str
+    prompt: str
+    tier: Literal["localized", "standard", "interactive"]
+    status: Literal["created", "running", "paused", "awaiting_approval", "completed", "incomplete", "failed"] = "created"
+    next_step: str = "plan_contract"
+    resume_at: str | None = None
+
+    # Git commits anchoring every boundary
+    head: str | None = None
+    scaffold_commit: str | None = None
+    contract_commit: str | None = None
+    acceptance_commit: str | None = None
+    acceptance_hash: str | None = None
+
+    # Best-known implementation checkpoint for automatic regression rollback
+    best_commit: str | None = None
+    best_failing: int | None = None
+
+    # Plan & blocker ratchet state
+    planner_documentation: dict[str, Any] | None = None
+    criteria: list[str] = Field(default_factory=list)
+    contract_paths: list[str] = Field(default_factory=list)
+    active_plan_blockers: list[dict[str, Any]] = Field(default_factory=list)
+    locked_plan_minors: list[dict[str, Any]] = Field(default_factory=list)
+    plan_checked_once: bool = False
+    plan_approved: bool = False
+
+    # Independent tests & execution state
+    suite_size: int = 0
+    tested_criteria: list[str] = Field(default_factory=list)
+    tester_mode: Literal["author", "fix"] = "author"
+    tester_feedback: str | None = None
+    rulings_to_fix: list[dict[str, Any]] = Field(default_factory=list)
+
+    # Implementation, repair, diagnosis, disputes
+    implement_feedback: str | None = None
+    last_failing: list[str] = Field(default_factory=list)
+    bugs: list[dict[str, Any]] = Field(default_factory=list)
+    no_progress_rounds: int = 0
+    consecutive_same_failures: int = 0
+    previous_failing_signature: list[str] = Field(default_factory=list)
+    failure_history: list[FailureSnapshot] = Field(default_factory=list)
+    failed_repair_notes: list[str] = Field(default_factory=list)
+    diagnoses: list[dict[str, Any]] = Field(default_factory=list)
+    dispute_counts: dict[str, int] = Field(default_factory=dict)
+    pending_disputes: list[dict[str, Any]] = Field(default_factory=list)
+    upheld_tests: list[str] = Field(default_factory=list)
+
+    # Review
+    open_findings: list[dict[str, Any]] = Field(default_factory=list)
+    minor_findings: list[dict[str, Any]] = Field(default_factory=list)
+
+    # Telemetry & plugin state
+    counters: dict[str, int] = Field(default_factory=lambda: {
+        "plan": 0, "tester_attempts": 0, "implement": 0, "repair": 0,
+        "diagnose": 0, "arbitrate": 0, "review": 0, "fix": 0, "rollbacks": 0,
+    })
+    gpu_swaps: int = 0
+    active_model: str | None = None
+    elapsed_seconds: float = 0.0
+    plugin_state: dict[str, Any] = Field(default_factory=dict)
+    stop_reason: str | None = None
+    error: str | None = None
+    report: dict[str, Any] | None = None
+
+    @field_validator("criteria")
+    @classmethod
+    def _unique_criteria(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))

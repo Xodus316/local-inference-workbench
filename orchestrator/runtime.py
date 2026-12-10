@@ -245,7 +245,12 @@ class Runtime(CodeBuild, Stages):
             if not self._config_matches(row["bundle"]):
                 raise ValueError("Configuration changed; prepare another scope")
             identity = getattr(self.provider, "identity", None)
-            if "agentic_build" not in row["bundle"] and callable(identity) and identity() != row["bundle"].get("backend"):
+            if (
+                "agentic_build" not in row["bundle"]
+                and "agentic_build_v2" not in row["bundle"]
+                and callable(identity)
+                and identity() != row["bundle"].get("backend")
+            ):
                 raise ValueError("Backend identity changed; prepare another scope")
             if resume and (not row["approved"] or self.store.has_unknown(run_id)):
                 raise ValueError("The interrupted run has an unresolved call or approval")
@@ -427,7 +432,7 @@ class Runtime(CodeBuild, Stages):
                         self.deadline = time.monotonic() + approved_deadline - time.time()
                     self.store.update(run_id, "running")
                 self._guard(run_id)
-                if "agentic_build" in row["bundle"]:
+                if "agentic_build_v2" in row["bundle"] or "agentic_build" in row["bundle"]:
                     from .agentic_coding import execute
                     status, result = execute(self, run_id, row["bundle"])
                 else:
@@ -440,7 +445,8 @@ class Runtime(CodeBuild, Stages):
                     self.store.update(run_id, status, result=result)
             except WorkflowPaused:
                 try:
-                    release = None if "agentic_build" in self.store.get(run_id)["bundle"] else getattr(self.provider, 'pause', None)
+                    bundle_now = self.store.get(run_id)["bundle"]
+                    release = None if ("agentic_build" in bundle_now or "agentic_build_v2" in bundle_now) else getattr(self.provider, 'pause', None)
                     cleanup = release(run_id) if callable(release) else {'inference': 'settled', 'owned_backend': 'not_managed'}
                     with self.management:
                         if self.events[run_id].is_set():
@@ -465,7 +471,7 @@ class Runtime(CodeBuild, Stages):
 
     def metrics(self, run_id):
         row = self.store.get(run_id)
-        if "agentic_build" in row["bundle"]:
+        if "agentic_build_v2" in row["bundle"] or "agentic_build" in row["bundle"]:
             from .agentic_coding import session_metrics
             return session_metrics(self.store.directory / "agentic-build" / run_id)
         values = []

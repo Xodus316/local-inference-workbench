@@ -18,9 +18,10 @@ inference-workbench-panel = "orchestrator.desktop:main"
 general-coding = "agentic_build.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["orchestrator*", "agentic_build*", "examples.hyperqwen"]
+include = ["orchestrator*", "agentic_build*", "agentic_build_v2*", "examples.hyperqwen"]
 
 [tool.setuptools.package-data]
 orchestrator = ["static/*"]
 agentic_build = ["examples/*.json", "examples/*.Dockerfile", "tools/*.py", "tools/*.cjs", "tools/game_artist/Dockerfile"]
+agentic_build_v2 = ["examples/*.json"]
 "orchestrator.chat" = ["static/*"]

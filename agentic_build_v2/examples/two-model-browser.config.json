@@ -1,0 +1,85 @@
+{
+  "models": {
+    "hyperqwen": {
+      "kind": "openai",
+      "model": "qwen3.8-27b",
+      "base_url": "http://127.0.0.1:18031/v1",
+      "api_key_env": "LOCAL_LLM_API_KEY",
+      "context": 98304,
+      "output_tokens": 24576,
+      "thinking_token_budget": 4096,
+      "reasoning_effort": "medium",
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "supports_json_schema": true
+    },
+    "hyperinkling": {
+      "kind": "openai",
+      "model": "inkling-2-mini",
+      "base_url": "http://127.0.0.1:18032/v1",
+      "api_key_env": "LOCAL_LLM_API_KEY",
+      "context": 98304,
+      "output_tokens": 24576,
+      "thinking_token_budget": 4096,
+      "reasoning_effort": "high",
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "supports_json_schema": true
+    },
+    "seal2": {
+      "kind": "openai",
+      "model": "qwen4-35b-a3b-ud-iq4-xs",
+      "base_url": "http://127.0.0.1:19868/v1",
+      "api_key_env": "LOCAL_LLM_API_KEY",
+      "context": 200000,
+      "output_tokens": 32768,
+      "thinking_token_budget": 16384,
+      "reasoning_effort": "high",
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "supports_json_schema": true
+    }
+  },
+  "roles": {
+    "verifier": "hyperqwen",
+    "builder": "seal2",
+    "phase3": "seal2"
+  },
+  "commands": {
+    "build": "test -f web/index.html && ls web/*.js >/dev/null 2>&1 && for f in web/*.js; do node --check \"$f\" || exit 1; done",
+    "dev_tests": "{python} .agentic/tools/junit_unittest.py tests/dev .agentic/dev-junit.xml",
+    "acceptance": "{python} .agentic/tools/junit_unittest.py tests/acceptance {junit}",
+    "lint": [],
+    "acceptance_dir": "tests/acceptance"
+  },
+  "sandbox": {
+    "kind": "docker",
+    "image": "agentic-build/snake-agent:20261125-v3",
+    "gate_network": "none",
+    "must_not_exist": ["/opt/evaluation"]
+  },
+  "limits": {
+    "plan_revisions": 2,
+    "test_author_attempts": 3,
+    "test_group_size": 3,
+    "implement_attempts": 3,
+    "repair_rounds": 6,
+    "no_progress_rounds": 2,
+    "review_rounds": 1,
+    "disputes_per_test": 1,
+    "max_tool_turns": 35,
+    "llm_timeout_seconds": 600,
+    "wall_clock_seconds": 7200
+  },
+  "planner_research": {
+    "enabled": true,
+    "provider": "exa",
+    "max_queries": 2,
+    "timeout_seconds": 15,
+    "results_per_query": 3
+  },
+  "tier": "interactive",
+  "plugin": "browser",
+  "tester_uses_tools": true,
+  "environment_notes": "Static browser app under web/index.html. Import static_server and run_playwright_script from .agentic/tools/browser_harness.py for browser tests."
+}

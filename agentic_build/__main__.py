@@ -1,4 +1,4 @@
-"""Command line: start, resume, approve and status for agentic build runs."""
+"""Command line: start, resume, approve and status for General coding runs (v2 default, legacy v1 supported)."""
 import argparse
 import json
 import sys
@@ -8,7 +8,40 @@ from . import config as configuration
 from .workflow import Run
 
 
+def _should_use_v2(argv: list[str] | None) -> bool:
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    if "--legacy-v1" in tokens or "--visual-reference" in tokens:
+        return False
+    probe = argparse.ArgumentParser(add_help=False)
+    probe.add_argument("action", nargs="?")
+    probe.add_argument("--config", type=Path)
+    probe.add_argument("--run", type=Path)
+    known, _ = probe.parse_known_args(tokens)
+    if known.action == "start" and known.config and known.config.is_file():
+        try:
+            raw = json.loads(known.config.read_text(encoding="utf-8-sig"))
+        except Exception:
+            return True
+        from orchestrator.agentic_coding import is_v2_raw_config
+        return is_v2_raw_config(raw)
+    if known.action in {"resume", "approve", "status"} and known.run:
+        cfg_file = known.run / "config.json"
+        if cfg_file.is_file():
+            try:
+                raw = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+            except Exception:
+                return True
+            from orchestrator.agentic_coding import is_v2_raw_config
+            return is_v2_raw_config(raw)
+    return True
+
+
 def main(argv=None):
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    if _should_use_v2(tokens):
+        from agentic_build_v2.__main__ import main as v2_main
+        return v2_main(tokens)
+    tokens = [t for t in tokens if t != "--legacy-v1"]
     parser = argparse.ArgumentParser(prog="general-coding", description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     start = sub.add_parser("start", help="Create a run and execute it")
@@ -25,7 +58,7 @@ def main(argv=None):
                        ("status", "Show a run's state")):
         command = sub.add_parser(name, help=text)
         command.add_argument("--run", type=Path, required=True)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(tokens)
 
     if args.action == "start":
         prompt = args.prompt if args.prompt is not None else args.prompt_file.read_text(encoding="utf-8")
