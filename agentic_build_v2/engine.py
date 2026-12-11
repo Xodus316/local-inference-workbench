@@ -50,6 +50,8 @@ from .schemas import (
 from .tool_loop import ScopePolicy, normalize_relpath, run_tool_loop
 
 STEPS = (
+    "research",
+    "first_playable",
     "plan_contract",
     "plan_check",
     "author_tests",
@@ -240,6 +242,8 @@ class WorkflowRun:
         run.plugin.install_harness(run.workspace.path)
         tier = resolve_tier(config, run.workspace, prompt)
         first_step = "author_tests" if tier == "localized" else "plan_contract"
+        if config.planner_research.enabled:
+            first_step = "research"
         criteria = ["AC-1"] if tier == "localized" else []
         state = WorkflowState(
             run_id=uuid.uuid4().hex,
@@ -456,6 +460,9 @@ class WorkflowRun:
             r = self.run_command(cmd, mask_paths=mask_paths, image_override=image_override)
             return r.exit_code, r.output
 
+        if initial_images and hasattr(self.lease, "has_vision") and not self.lease.has_vision(model_name):
+            initial_images = None
+            enable_view_image = False
         result = run_tool_loop(
             llm=self.llm,
             role=role,
@@ -592,13 +599,21 @@ class WorkflowRun:
         from orchestrator.research import create_researcher
         return create_researcher(self.config.planner_research)
 
+    def step_research(self, state: WorkflowState) -> None:
+        if state.planner_documentation is None:
+            self._run_planner_research(state)
+        state.next_step = "author_tests" if state.tier == "localized" else "plan_contract"
+
     def _run_planner_research(self, state: WorkflowState) -> dict[str, Any]:
         """Run optional host-owned public doc lookup once per run while Model A is already resident."""
         cfg = self.config.planner_research
         if not cfg.enabled:
             return {"status": "disabled", "provider": cfg.provider, "queries": [], "sources": [], "errors": []}
-        msgs = prompts.planner_doc_queries_messages(self.config, state.prompt)
-        proposed: PlannerDocQueries = self._structured(state, "planner", msgs, PlannerDocQueries)
+        if state.research_intent is None:
+            msgs = prompts.planner_doc_queries_messages(self.config, state.prompt)
+            state.research_intent = self._structured(state, "planner", msgs, PlannerDocQueries)
+            self.save()
+        proposed = state.research_intent
         queries = proposed.queries[: cfg.max_queries]
         if not queries:
             report = {"status": "skipped", "provider": cfg.provider, "queries": [], "sources": [], "errors": []}
@@ -622,6 +637,19 @@ class WorkflowRun:
                     guard=lambda: self._remaining_timeout(cfg.timeout_seconds),
                     stage_prefix="planner_doc_search",
                 )
+        report["rationale"] = proposed.rationale
+        report["visual_queries"] = proposed.visual_queries
+        if proposed.visual_queries and self.config.plugin == "browser" and self.config.game_art.web_research:
+            state.art_research = game_art_loop.research_visual_references(
+                self.dir, proposed.visual_queries, max_images=3, timeout=cfg.timeout_seconds,
+            )
+            if not state.art_research:
+                report["errors"].append("No usable public reference images were retrieved.")
+            if not queries:
+                report["status"] = "completed" if state.art_research else "failed"
+            elif report["errors"] and (state.art_research or report["sources"]):
+                report["status"] = "partial"
+        report["visual_references"] = [*state.reference_images, *state.art_research]
         state.planner_documentation = report
         self.save()
         self.event("planner_research", {
@@ -630,6 +658,7 @@ class WorkflowRun:
             "queries": report.get("queries", []),
             "sources": len(report.get("sources", [])),
             "errors": report.get("errors", []),
+            "visual_queries": proposed.visual_queries, "images": len(state.art_research),
         })
         return report
 
@@ -639,6 +668,9 @@ class WorkflowRun:
         state.counters["plan"] += 1
         if state.planner_documentation is None:
             self._run_planner_research(state)
+        planner_evidence = state.planner_documentation or {}
+        if state.reference_images and not planner_evidence.get("visual_references"):
+            planner_evidence = {**planner_evidence, "visual_references": state.reference_images}
         spec_path = self.workspace.path / "SPEC.md"
         prior_spec = spec_path.read_text(encoding="utf-8") if spec_path.is_file() else None
         stub_errors: list[str] = []
@@ -649,7 +681,7 @@ class WorkflowRun:
                 prior_spec=prior_spec,
                 blockers=state.active_plan_blockers or None,
                 stub_errors=stub_errors or None,
-                planner_docs=state.planner_documentation,
+                planner_docs=planner_evidence,
             )
             if state.seeded_project:
                 tracked = self.workspace._git("ls-tree", "-r", "--name-only", state.scaffold_commit)
@@ -946,6 +978,19 @@ class WorkflowRun:
             self.config, spec_md, state.contract_paths,
             plugin=self.plugin, feedback=state.implement_feedback, localized_mode=localized,
         )
+        refs = [*state.reference_images, *state.art_research] if self.config.plugin == "browser" else []
+        artist_image = None
+        if refs:
+            game_art_loop.stage_references_into_workspace(self.dir, self.workspace.path, refs)
+            if state.modeled_game_assets and self.config.game_art.enabled:
+                artist_image = self._get_artist_image()
+            user_p += ("\nUse .agentic/in/art-references.json and the reference images to create original assets "
+                       "matching the request in the first playable build. Preserve the documented interactions. "
+                       "The host will compare actual rendered frames with these references.")
+            if artist_image:
+                user_p += " Blender is available offline to model and render original assets."
+        if localized and state.planner_documentation:
+            user_p += "\nPublic research evidence:\n" + json.dumps(state.planner_documentation)
         # Builder is BLIND to acceptance tests during initial implementation!
         acc = self.acceptance_dir
         scope = ScopePolicy(
@@ -955,7 +1000,9 @@ class WorkflowRun:
         )
         self._tool_session(
             state, "implementer", f"impl-{state.counters['implement']}", sys_p, user_p, scope,
-            mask_paths=[self.acceptance_dir, ".git"],
+            mask_paths=[self.acceptance_dir, ".git"], image_override=artist_image,
+            initial_images=[(r["label"], (self.dir / r["path"]).read_bytes()) for r in refs],
+            enable_view_image=bool(refs),
         )
         ok, feedback, failed_gate = self.run_own_gates(include_dev_tests=True)
         if ok and state.preserve_only and state.acceptance_commit:
@@ -978,6 +1025,27 @@ class WorkflowRun:
             state.next_step = "acceptance"
         else:
             raise WorkflowStopped(f"Implementation failed {failed_gate} after {state.counters['implement']} attempts: {feedback[:400]}")
+
+        if (self.config.plugin == "browser" and (ok or failed_gate == "dev_tests")
+                and (refs or state.planning_mockup_image) and "first-playable" not in state.visual_evidence):
+            state.after_first_playable = state.next_step
+            state.next_step = "first_playable"
+
+    def step_first_playable(self, state: WorkflowState) -> None:
+        phase = "first-playable"
+        if phase not in state.visual_evidence:
+            self._capture_art_phase(state, phase)
+            self.save()
+        evidence = state.visual_evidence[phase]
+        if not evidence.get("critique"):
+            critique = self._critique_visuals(state, phase)
+            evidence["references"] = [*state.reference_images, *state.art_research]
+            evidence["comparison"] = f"visual-evidence/{phase}.jpg"
+            if state.after_first_playable == "implement" and critique.status == "refine":
+                state.implement_feedback = "\n".join(filter(None, [
+                    state.implement_feedback, critique.summary, *critique.priorities,
+                ]))
+        state.next_step = state.after_first_playable
 
     def _suite_intact(self, state: WorkflowState) -> bool:
         return bool(state.acceptance_hash and self.workspace.tree_hash(self.acceptance_dir) == state.acceptance_hash)
@@ -1141,6 +1209,9 @@ class WorkflowRun:
             rollback_notes=state.failed_repair_notes,
         )
         acc = self.acceptance_dir
+        first_review = state.visual_evidence.get("first-playable", {}).get("critique", {})
+        if first_review.get("status") == "refine":
+            user_p += "\nFirst playable reference comparison (address applicable findings):\n" + json.dumps(first_review)
         # Repairer can READ failing acceptance tests, but WRITE is strictly blocked at tool-call time
         scope = ScopePolicy(
             can_read=lambda p: not p.startswith(".git/"),
@@ -1222,6 +1293,9 @@ class WorkflowRun:
         budget = max(8000, self.config.inline_char_budget("reviewer", spec_md + lint_text))
         if len(diff_text) > budget:
             diff_text = diff_text[:budget] + "\n... [diff truncated to model budget] ..."
+        first_review = state.visual_evidence.get("first-playable", {}).get("critique")
+        if first_review:
+            spec_md += "\nFirst playable visual assessment (check the current delivery):\n" + json.dumps(first_review)
         msgs = prompts.review_messages(spec_md, diff_text, lint_text)
         review: ReviewOutput = self._structured(state, "reviewer", msgs, ReviewOutput)
 
@@ -1328,6 +1402,8 @@ class WorkflowRun:
         # Ensure active model is resident and vision verified once
         model_name, _ = self.config.profile_for("visual_critic")
         self.lease.acquire(model_name, state)
+        if phase == "first-playable" and hasattr(self.lease, "has_vision") and not self.lease.has_vision(model_name):
+            raise RuntimeError(f"The first playable comparison needs a vision-capable visual_critic; {model_name} has no projector.")
         self._verify_vision_once(state, frames)
 
         ev = state.visual_evidence.get(phase, {})
@@ -1512,7 +1588,7 @@ class WorkflowRun:
         self._critique_visuals(state, "baseline")
         state.shape_phase = "baseline"
         state.finish_phase = "baseline"
-        if state.modeled_game_assets and self.config.game_art.web_research:
+        if state.modeled_game_assets and self.config.game_art.web_research and not state.art_research:
             state.next_step = "game_art_research"
         else:
             state.next_step = "game_visuals"
@@ -1715,6 +1791,9 @@ class WorkflowRun:
                     "status": state.planner_documentation.get("status"),
                     "queries": state.planner_documentation.get("queries", []),
                     "sources": len(state.planner_documentation.get("sources", [])),
+                    "source_urls": [s["url"] for s in state.planner_documentation.get("sources", []) if s.get("url")],
+                    "visual_references": state.planner_documentation.get("visual_references", []),
+                    "rationale": state.planner_documentation.get("rationale", ""),
                 }
                 if state.planner_documentation
                 else None
@@ -1733,6 +1812,7 @@ class WorkflowRun:
                 if state.is_game or state.visual_evidence
                 else None
             ),
+            "first_playable": state.visual_evidence.get("first-playable"),
             "recovery_commit": state.recovery_commit,
             "recovery_attempts": state.recovery_attempts,
             "final_commit": self.workspace.head(),
@@ -1759,6 +1839,11 @@ def render_report(report: dict[str, Any]) -> str:
             f"{h['failing_count']}{'(rollback)' if h['rolled_back'] else ''}" for h in report["failure_history"]
         )
         lines.append(f"- **Acceptance failures:** {curve}")
+    first = report.get("first_playable")
+    if first and first.get("critique"):
+        lines += ["", "## First playable comparison", "", first["critique"]["summary"],
+                  "", f"[Captured build and references]({first['comparison']})"]
+        lines.extend(f"- {item}" for item in first["critique"].get("priorities", []))
     if report.get("game_art"):
         ga = report["game_art"]
         lines.append(

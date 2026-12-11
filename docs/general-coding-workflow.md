@@ -5,7 +5,7 @@ General coding defaults to **Agentic Build v2** (`agentic_build_v2`, policy `age
 ## How the default workflow runs
 
 1. **Phase 1 — Verifier (`hyperqwen`, medium, 98K, 4K thinking budget):**
-   - Optional host-owned web/Exa documentation lookup (`planner_research`) runs once during planning and is cached across revisions.
+   - Before planning, the verifier reads the brief and identifies external behaviors, standards, entities and visual references that affect the result. The host runs its public searches, retains source URLs and image receipts, and passes the evidence to planning. Self-contained requests can skip lookup with a recorded rationale. Plan revisions reuse the evidence.
    - `plan_contract` emits `SPEC.md`, observable acceptance criteria (`AC-1..AC-n`), and minimal executable interface stubs (`contract_commit`).
    - `plan_check` verifies the contract with a one-way blocker ratchet (prior minor issues cannot escalate to blockers on revision).
    - `author_tests` writes black-box acceptance tests strictly against `contract_commit` (with app directories masked during test fixes). Host-side `red_check` compiles every test, enforces executable `AC-n` coverage, rejects vacuous passes and Python/JS test-author crashes, and freezes `tests/acceptance/`.
@@ -18,6 +18,10 @@ General coding defaults to **Agentic Build v2** (`agentic_build_v2`, policy `age
    - `review` runs in a fresh context over the full diff and lint output (`ReviewOutput` JSON schema enforced in both `response_format` and system prompt). Any `blocker`/`major` finding runs `fix` on the same warm model, re-runs `acceptance`, and finishes with `final` host gates (`report.json` and `report.md`).
 
 > Legacy `agentic-build-v1` (OpenCode + game graphics/Blender refinement) remains supported when selected explicitly via `"policy": "agentic-build-v1"` or a legacy v1 profile config.
+
+## Comparing the first running interface
+
+For browser projects with supplied or researched reference images or a planning mockup, the workflow captures the first runnable implementation before acceptance and repair. This also happens when the build succeeds and developer tests fail. The visual reviewer receives the labeled reference images, mockup and actual browser frames. Its findings go to subsequent implementation, repair and code review. The run report links the comparison sheet and records the reviewed commit. Network access for research stays on the host.
 
 ## Existing projects, verification and recovery
 

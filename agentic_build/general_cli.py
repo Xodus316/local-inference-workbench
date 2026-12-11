@@ -42,6 +42,7 @@ def main(argv=None):
             config = profiles.Config.model_validate(raw_config)
         prompt = prompt_for(request.model_dump())
         if isinstance(config, v2_profiles.Config):
+            config = with_references(config, request)
             if args.pin:
                 from agentic_build_v2.lineup_lease import with_general_lineup
                 config = with_general_lineup(config, args.pin)

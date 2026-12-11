@@ -1059,7 +1059,7 @@ class TestAgenticBuildV2(unittest.TestCase):
         from agentic_build_v2.config import GameArtConfig
         from agentic_build_v2.schemas import ArtResearchQueries, VisualCritiqueResult
 
-        base_cfg = _make_config()
+        base_cfg = _make_config(planner_research_enabled=True)
         cfg = base_cfg.model_copy(update={
             "plugin": "browser",
             "tier": "interactive",
@@ -1098,6 +1098,8 @@ class TestAgenticBuildV2(unittest.TestCase):
         critique_calls: list[str] = []
 
         def critic_handler(ctx):
+            if "first-playable" in str(ctx["messages"]):
+                return VisualCritiqueResult(keep="candidate", status="ready", summary="The captured subject matches the reference")
             critique_calls.append("called")
             n = len(critique_calls)
             if n == 1:  # baseline
@@ -1108,7 +1110,10 @@ class TestAgenticBuildV2(unittest.TestCase):
                 return VisualCritiqueResult(keep="candidate", status="refine", shape_ready=True, summary="Shape good; polish HUD", priorities=["Polish HUD"])
             return VisualCritiqueResult(keep="candidate", status="ready", shape_ready=True, summary="Visuals ready!", priorities=[])
 
-        def planner_handler(_):
+        def planner_handler(ctx):
+            if ctx["schema"] is PlannerDocQueries:
+                return PlannerDocQueries(visual_queries=["Example subject reference"], rationale="Match the named subject")
+            self.assertIn("reference-1.png", ctx["messages"][-1]["content"])
             return PlanAndContract(
                 goal="Starship duel.",
                 stack_and_constraints="HTML/JS",
@@ -1183,7 +1188,15 @@ class TestAgenticBuildV2(unittest.TestCase):
             self.assertEqual(state.status, "completed", f"error={state.error} stop={state.stop_reason}")
             # Only ONE GPU swap for the ENTIRE 4-phase run (verifier_m -> builder_m)!
             self.assertEqual(state.gpu_swaps, 1)
-            self.assertEqual(state.counters["game_art_research"], 1)
+            self.assertEqual(state.counters["game_art_research"], 0)
+            self.assertEqual(len(state.art_research), 1)
+            early = state.report["first_playable"]
+            self.assertEqual(early["references"], state.art_research)
+            self.assertTrue((run.dir / early["comparison"]).is_file())
+            steps = [e["step"] for line in (run.dir / "events.jsonl").read_text().splitlines()
+                     if (e := json.loads(line))["kind"] == "step_start"]
+            self.assertLess(steps.index("research"), steps.index("plan_contract"))
+            self.assertLess(steps.index("first_playable"), steps.index("acceptance"))
             self.assertEqual(state.counters["game_visuals"], 1)
             self.assertEqual(state.counters["game_shape"], 1)
             self.assertEqual(state.counters["game_revision"], 2)  # 1 rolled back on broken acceptance + 1 succeeded!

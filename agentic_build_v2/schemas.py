@@ -25,10 +25,13 @@ class AcceptanceCriterion(StrictSchema):
 
 
 class PlannerDocQueries(StrictSchema):
-    """Optional public documentation search queries proposed by the planner before drafting SPEC.md."""
+    """Public factual and visual searches chosen from the request before planning."""
     queries: list[str] = Field(default_factory=list, max_length=4)
 
-    @field_validator("queries")
+    visual_queries: list[str] = Field(default_factory=list, max_length=3)
+    rationale: str = Field(default="", max_length=1000)
+
+    @field_validator("queries", "visual_queries")
     @classmethod
     def _bounded_queries(cls, value: list[str]) -> list[str]:
         cleaned: list[str] = []
@@ -224,6 +227,7 @@ class WorkflowState(BaseModel):
     best_failing: int | None = None
 
     # Plan & blocker ratchet state
+    research_intent: PlannerDocQueries | None = None
     planner_documentation: dict[str, Any] | None = None
     criteria: list[str] = Field(default_factory=list)
     contract_paths: list[str] = Field(default_factory=list)
@@ -271,6 +275,7 @@ class WorkflowState(BaseModel):
     planning_mockup_image: dict[str, Any] | None = None
     reference_images: list[dict[str, Any]] = Field(default_factory=list)
     art_research: list[dict[str, Any]] = Field(default_factory=list)
+    after_first_playable: str = "acceptance"
     visual_evidence: dict[str, Any] = Field(default_factory=dict)
     shape_phase: str | None = None
     finish_phase: str | None = None

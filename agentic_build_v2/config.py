@@ -124,7 +124,7 @@ class Limits(StrictModel):
 
 
 class PlannerResearchConfig(StrictModel):
-    """Host-owned public documentation lookup during Phase 1 planning (zero extra GPU swaps)."""
+    """Host-owned factual and visual reference research before planning."""
     enabled: bool = True
     provider: Literal["exa", "ollama", "brave"] = "exa"
     max_queries: int = Field(2, ge=1, le=4)

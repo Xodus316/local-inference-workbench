@@ -729,8 +729,8 @@ def research_visual_references(
         candidates = _search_exa_reference_images(q, limit=3, timeout=timeout)
         fetched_for_query = False
         for title, img_url, page_url in candidates:
-            if len(records) >= max_images or img_url in seen_urls:
-                break
+            if img_url in seen_urls:
+                continue
             seen_urls.add(img_url)
             png_bytes = _download_image_as_png(img_url, timeout=timeout, referer=page_url)
             if png_bytes:
@@ -741,14 +741,14 @@ def research_visual_references(
                     f"{q}: {title}"[:120],
                     png_bytes,
                 )
-                rec["source"] = img_url
+                rec.update(source=img_url, page_url=page_url, query=q)
                 records.append(rec)
                 fetched_for_query = True
                 break
         if not fetched_for_query and len(records) < max_images:
             for title, img_url in _search_wikimedia_images(q, limit=3, timeout=timeout):
-                if len(records) >= max_images or img_url in seen_urls:
-                    break
+                if img_url in seen_urls:
+                    continue
                 seen_urls.add(img_url)
                 png_bytes = _download_image_as_png(img_url, timeout=timeout)
                 if png_bytes:
@@ -759,7 +759,7 @@ def research_visual_references(
                         f"{q}: {title}"[:120],
                         png_bytes,
                     )
-                    rec["source"] = img_url
+                    rec.update(source=img_url, query=q)
                     records.append(rec)
                     break
     return records
