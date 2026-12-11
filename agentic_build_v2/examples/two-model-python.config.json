@@ -53,8 +53,10 @@
     "acceptance_dir": "tests/acceptance"
   },
   "sandbox": {
-    "kind": "local",
-    "allow_host_shell": true
+    "kind": "docker",
+    "image": "python:3.12-slim",
+    "gate_network": "none",
+    "allow_host_shell": false
   },
   "limits": {
     "plan_revisions": 2,

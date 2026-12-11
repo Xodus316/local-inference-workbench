@@ -63,10 +63,11 @@ def prepare(runtime, request):
         raise ValueError("Agentic Build uses the operator's configured project checks")
     config = profile_for_build(runtime.config.build)
     if isinstance(config, v2_profiles.Config):
-        if config.sandbox.kind == "docker" and config.sandbox.image:
-            image = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", config.sandbox.image],
-                                   text=True, capture_output=True, timeout=30, check=True)
-            config = config.model_copy(update={"sandbox": config.sandbox.model_copy(update={"image": image.stdout.strip()})})
+        if config.sandbox.kind != "docker" or config.sandbox.gate_network != "none":
+            raise ValueError("Workbench General requires an offline Docker profile. Use the CLI for trusted local execution.")
+        image = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", config.sandbox.image],
+                               text=True, capture_output=True, timeout=30, check=True)
+        config = config.model_copy(update={"sandbox": config.sandbox.model_copy(update={"image": image.stdout.strip()})})
         bundle = {
             "mode": "build",
             "request": request.model_dump(),
@@ -163,6 +164,8 @@ def delivery(run, head):
 
 def _execute_v2(runtime, run_id, bundle):
     config = v2_profiles.Config.model_validate(bundle["agentic_build_v2"])
+    if config.sandbox.kind != "docker" or config.sandbox.gate_network != "none":
+        raise ValueError("This approval requires a new run prepared with an offline Docker profile.")
     directory = runtime.store.directory / "agentic-build" / run_id
     prompt = prompt_for(bundle["request"])
     if directory.exists():

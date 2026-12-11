@@ -104,6 +104,11 @@ def validate_acceptance_suite(
     expected_criteria: list[str],
     red_results: junit.Results | None,
     command_output: str,
+    seeded: bool = False,
+    preserve_only: bool = False,
+    require_reproduction: bool = True,
+    command_ok: bool | None = None,
+    timed_out: bool = False,
 ) -> RedCheckReport:
     """Validate static syntax, real AST criterion coverage, and clean red-check failures."""
     if not acceptance_root.is_dir():
@@ -143,12 +148,22 @@ def validate_acceptance_suite(
         )
         return RedCheckReport(ok=False, problems=problems, covered_criteria=sorted(covered))
 
-    vacuous = red_results.passing + red_results.skipped
-    if vacuous:
-        problems.append(
-            "Vacuous tests passed or skipped against unimplemented contract stubs: "
-            + ", ".join(c.id for c in vacuous[:20])
-        )
+    if timed_out or (command_ok is False and not red_results.failing and not red_results.skipped):
+        problems.append("Baseline command did not finish successfully with the reported test outcomes.")
+
+    def preserves(case: junit.Case) -> bool:
+        return seeded and (preserve_only or case.id.rsplit(".", 1)[-1].startswith("test_preserve_"))
+
+    unexpected_passes = [c for c in red_results.passing if not preserves(c)]
+    if unexpected_passes:
+        problems.append("Vacuous tests passed against the baseline: " + ", ".join(c.id for c in unexpected_passes))
+    if red_results.skipped:
+        problems.append("Skipped baseline tests: " + ", ".join(c.id for c in red_results.skipped))
+    broken_baseline = [c.id for c in red_results.failing if preserves(c)]
+    if broken_baseline:
+        problems.append("Preservation tests must pass on the original project: " + ", ".join(broken_baseline))
+    if seeded and require_reproduction and not preserve_only and not any(not preserves(c) for c in red_results.failing):
+        problems.append("A behavior change requires a failing baseline reproduction.")
 
     broken_tests = []
     for case in red_results.failing:

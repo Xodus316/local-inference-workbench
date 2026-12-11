@@ -236,11 +236,27 @@ class Runtime(CodeBuild, Stages):
             key: value for key, value in candidate["research"].items() if key != "provider"
         }}) == bundle["config_digest"] for candidate in candidates)
 
+    @staticmethod
+    def can_resume(row):
+        if row["status"] in {"interrupted", "paused"}:
+            return True
+        # Before final recovery existed, the service stored an incomplete v2 final as failed.
+        if row["status"] != "failed" or not row.get("approved"):
+            return False
+        config = row["bundle"].get("agentic_build_v2", {})
+        if not config:
+            return False
+        sandbox = config.get("sandbox", {})
+        report = ((row.get("result") or {}).get("output") or {}).get("report") or {}
+        return (sandbox.get("kind") == "docker" and sandbox.get("gate_network", "none") == "none"
+                and report.get("status") == "incomplete" and bool(report.get("gates"))
+                and "recovery_attempts" not in report)
+
     def approve(self, run_id, approved_digest, resume=False):
         with self.management:
             row = self.store.get(run_id)
-            expected = {"interrupted", "paused"} if resume else {"prepared"}
-            if self.stopping or row["status"] not in expected or row["digest"] != approved_digest:
+            ready = self.can_resume(row) if resume else row["status"] == "prepared"
+            if self.stopping or not ready or row["digest"] != approved_digest:
                 raise ValueError("Run state or approval digest changed")
             if not self._config_matches(row["bundle"]):
                 raise ValueError("Configuration changed; prepare another scope")

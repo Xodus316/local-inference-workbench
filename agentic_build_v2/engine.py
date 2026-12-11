@@ -13,9 +13,12 @@ from __future__ import annotations
 import json
 import math
 import shutil
+import sqlite3
 import time
 import traceback
 import uuid
+from collections import Counter
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, TypedDict
@@ -33,6 +36,7 @@ from .runner import JUNIT, CommandResult, make_runner, resolve_artist_image
 from .schemas import (
     ArbitrationOutput,
     ArtResearchQueries,
+    ChangeIntent,
     DiagnosisOutput,
     FailureSnapshot,
     PlanAndContract,
@@ -61,6 +65,7 @@ STEPS = (
     "game_visuals",
     "game_shape_refine",
     "game_revision",
+    "final_repair",
     "final",
     "stop",
 )
@@ -173,7 +178,24 @@ class WorkflowRun:
         self.checkpoint_guard: Callable[[], None] | None = None
         self.external_deadline: float | None = None
 
+    @contextmanager
+    def _own_checkpoint(self):
+        # An OS-backed SQLite lock is released even after an unclean shutdown.
+        with closing(sqlite3.connect(self.dir / "execution.lock", timeout=0)) as owner:
+            try:
+                owner.execute("BEGIN EXCLUSIVE")
+            except sqlite3.OperationalError as err:
+                if err.sqlite_errorcode not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                    raise
+                raise RuntimeError("Another process is already using this run") from err
+            self.state = WorkflowState.model_validate_json(self.state_path.read_bytes())
+            yield
+
     def approve_plan(self) -> None:
+        with self._own_checkpoint():
+            self._approve_plan()
+
+    def _approve_plan(self) -> None:
         assert self.state is not None
         if self.state.status != "awaiting_approval":
             raise ValueError(f"Run is {self.state.status}, not awaiting plan approval")
@@ -225,6 +247,7 @@ class WorkflowRun:
             tier=tier,
             next_step=first_step,
             head=head,
+            seeded_project=seed_dir is not None,
             scaffold_commit=head,
             contract_commit=head,
             criteria=criteria,
@@ -263,9 +286,22 @@ class WorkflowRun:
     # ---- Execution & Graph ----------------------------------------------------------------------
 
     def execute(self) -> WorkflowState:
+        with self._own_checkpoint():
+            return self._execute()
+
+    def _execute(self) -> WorkflowState:
         assert self.state is not None
         state = self.state
-        if state.status in {"completed", "incomplete", "awaiting_approval"}:
+        if state.status == "incomplete":
+            gates = (state.report or {}).get("gates") or {}
+            if not gates or not self._recovery_available(state):
+                return state
+            # Legacy finals stored their checkpoint in report.final_commit and omitted resume_at.
+            state.head = state.recovery_commit or state.report.get("final_commit") or state.head
+            state.next_step = "final_repair"
+            state.recovery_attempts += 1
+            state.stop_reason = None
+        if state.status in {"completed", "awaiting_approval"}:
             return state
         if state.status in {"failed", "paused"} and state.resume_at:
             state.next_step = state.resume_at
@@ -407,6 +443,9 @@ class WorkflowRun:
         image_override: str | None = None,
         max_turns_override: int | None = None,
     ):
+        if mask_paths and self.config.sandbox.kind == "local":
+            # Host shell sessions cannot enforce filesystem masks. File tools still enforce their scope.
+            scope.allow_shell = False
         model_name, profile = self.config.profile_for(role)
         endpoint = self.lease.acquire(model_name, state)
         started = self.clock()
@@ -455,16 +494,12 @@ class WorkflowRun:
     ) -> CommandResult:
         started = self.clock()
         timeout = self._remaining_timeout(self.config.limits.command_timeout_seconds)
-        try:
-            res = self.runner.run(
-                command, cwd or self.workspace.path, timeout,
-                mask_paths=mask_paths, image_override=image_override,
-            )
-        except TypeError:
-            try:
-                res = self.runner.run(command, cwd or self.workspace.path, timeout, mask_paths=mask_paths)
-            except TypeError:
-                res = self.runner.run(command, cwd or self.workspace.path, timeout)
+        options = {}
+        if mask_paths:
+            options["mask_paths"] = mask_paths
+        if image_override:
+            options["image_override"] = image_override
+        res = self.runner.run(command, cwd or self.workspace.path, timeout, **options)
         self.event("command", {
             "command": command, "exit_code": res.exit_code, "timed_out": res.timed_out,
             "seconds": round(self.clock() - started, 3),
@@ -491,6 +526,29 @@ class WorkflowRun:
         report.unlink(missing_ok=True)
         res = self.run_command(self.config.commands.acceptance, root)
         return junit.read(report), res
+
+    def suite_mismatch(self, state: WorkflowState, results: junit.Results | None) -> list[str]:
+        if state.suite_ids is None:
+            # Older checkpoints stored the count and content hash. Rediscover identities on the
+            # frozen contract, never on the candidate whose report we are validating.
+            if not state.contract_commit or not state.acceptance_hash or not state.suite_size:
+                return ["No frozen suite manifest is available."]
+            if self.workspace.tree_hash(self.acceptance_dir) != state.acceptance_hash:
+                return ["Cannot recover test identities from a changed acceptance suite."]
+            with self.workspace.snapshot_with(state.contract_commit, self.acceptance_dir) as baseline:
+                self.plugin.install_harness(baseline)
+                original, cmd = self.run_acceptance(baseline)
+            if (cmd.timed_out or not original or original.total != state.suite_size or original.skipped
+                    or any(red_check.classify_red_failure(c) for c in original.failing)):
+                return ["Could not rediscover the complete frozen baseline suite."]
+            state.suite_ids = sorted(c.id for c in original.cases)
+        expected = Counter(state.suite_ids)
+        observed = Counter(c.id for c in results.cases) if results else Counter()
+        differences = []
+        for label, counts in (("Missing", expected - observed), ("Unexpected", observed - expected)):
+            if counts:
+                differences.append(f"{label} test cases: " + ", ".join(sorted(counts.elements())))
+        return differences
 
     def run_lint(self) -> tuple[str, list[dict[str, Any]]]:
         chunks, findings = [], []
@@ -593,6 +651,10 @@ class WorkflowRun:
                 stub_errors=stub_errors or None,
                 planner_docs=state.planner_documentation,
             )
+            if state.seeded_project:
+                tracked = self.workspace._git("ls-tree", "-r", "--name-only", state.scaffold_commit)
+                msgs[-1]["content"] += ("\nExisting project paths (keep existing implementations; "
+                                         "provide stubs only for new interfaces):\n" + tracked[:12000])
             plan: PlanAndContract = self._structured(state, "planner", msgs, PlanAndContract)
             stub_errors = self.plugin.validate_contract(self.workspace.path, plan)
             for entry in plan.contract_files:
@@ -618,6 +680,9 @@ class WorkflowRun:
         for entry in plan.contract_files:
             rel = normalize_relpath(entry.path)
             target = self.workspace.path / rel
+            if state.seeded_project and target.exists():
+                written_paths.append(rel)
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(entry.content, encoding="utf-8", newline="\n")
             written_paths.append(rel)
@@ -720,6 +785,15 @@ class WorkflowRun:
         assert base_sha is not None
         contract_files = self._read_commit_files(base_sha, exclude_acceptance=True)
         existing_tests = self._read_acceptance_files()
+        seeded = state.seeded_project or localized
+        if seeded and state.preserve_only is None:
+            intent = self._structured(state, "planner", [
+                {"role": "system", "content": "Classify the requested change. Set preserve_only to true only "
+                 "if all externally observable behavior must remain the same. A bug fix or new observable "
+                 "feature needs a failing baseline reproduction, even when it also requests refactoring."},
+                {"role": "user", "content": state.prompt},
+            ], ChangeIntent)
+            state.preserve_only = intent.preserve_only
 
         if state.tester_mode == "fix":
             batches = [state.criteria]
@@ -751,7 +825,7 @@ class WorkflowRun:
                     self.config, self.plugin, spec_md, contract_files, state.criteria,
                     feedback=feedback,
                     rulings=state.rulings_to_fix if state.tester_mode == "fix" else None,
-                    localized_mode=localized,
+                    localized_mode=seeded, preserve_only=bool(state.preserve_only),
                 )
                 mask_paths = self.plugin.tester_mask_paths(self.workspace.path) if state.tester_mode == "fix" else []
                 self._tool_session(
@@ -765,7 +839,8 @@ class WorkflowRun:
                     acceptance_root=acc_root,
                     expected_criteria=state.criteria,
                     red_results=red_results,
-                    command_output=cmd.output,
+                    command_output=cmd.output, command_ok=cmd.passed, timed_out=cmd.timed_out,
+                    seeded=seeded, preserve_only=bool(state.preserve_only),
                 )
                 self.event("red_check", {"ok": report.ok, "suite_size": report.suite_size, "problems": report.problems[:5]})
                 if report.ok:
@@ -786,7 +861,7 @@ class WorkflowRun:
                         feedback=feedback,
                         rulings=state.rulings_to_fix if state.tester_mode == "fix" else None,
                         existing_tests=existing_tests or None,
-                        localized_mode=localized,
+                        localized_mode=seeded, preserve_only=bool(state.preserve_only),
                     )
                     draft: TestBatchOutput = self._structured(state, "tester", msgs, TestBatchOutput)
 
@@ -827,7 +902,9 @@ class WorkflowRun:
                         acceptance_root=acc_root,
                         expected_criteria=expected_so_far,
                         red_results=red_results,
-                        command_output=cmd.output,
+                        command_output=cmd.output, command_ok=cmd.passed, timed_out=cmd.timed_out,
+                        seeded=seeded, preserve_only=bool(state.preserve_only),
+                        require_reproduction=batch == batches[-1],
                     )
                     self.event("red_check", {"ok": report.ok, "suite_size": report.suite_size, "problems": report.problems[:5]})
                     if report.ok:
@@ -850,6 +927,7 @@ class WorkflowRun:
                     raise WorkflowStopped(f"Independent tests for {batch} failed red-check validation: {feedback}")
 
         sha = self.commit(state, "Frozen independent acceptance tests")
+        state.suite_ids = sorted(c.id for c in red_results.cases)
         state.acceptance_commit = sha
         state.acceptance_hash = self.workspace.tree_hash(self.acceptance_dir)
         state.tester_feedback = None
@@ -877,11 +955,14 @@ class WorkflowRun:
         )
         self._tool_session(
             state, "implementer", f"impl-{state.counters['implement']}", sys_p, user_p, scope,
-            mask_paths=[self.acceptance_dir],
+            mask_paths=[self.acceptance_dir, ".git"],
         )
         ok, feedback, failed_gate = self.run_own_gates(include_dev_tests=True)
+        if ok and state.preserve_only and state.acceptance_commit:
+            changes = self.workspace.changed_paths(state.acceptance_commit)
+            if not any(not matches(path, self.acceptance_dir) and path != "SPEC.md" for path in changes):
+                ok, failed_gate, feedback = False, "refactor", "The requested refactor made no project changes."
         self.commit(state, f"Implementation attempt {state.counters['implement']}" + ("" if ok else " (gates failing)"))
-
         if ok:
             state.implement_feedback = None
             self.plugin.after_implement(self, state)
@@ -898,13 +979,18 @@ class WorkflowRun:
         else:
             raise WorkflowStopped(f"Implementation failed {failed_gate} after {state.counters['implement']} attempts: {feedback[:400]}")
 
-    def step_acceptance(self, state: WorkflowState) -> None:
-        # Guarantee acceptance test integrity
+    def _suite_intact(self, state: WorkflowState) -> bool:
+        return bool(state.acceptance_hash and self.workspace.tree_hash(self.acceptance_dir) == state.acceptance_hash)
+
+    def _restore_frozen_suite(self, state: WorkflowState) -> None:
         if state.acceptance_hash and self.workspace.tree_hash(self.acceptance_dir) != state.acceptance_hash:
             changed = [p for p in self.workspace.changed_paths(state.acceptance_commit) if matches(p, self.acceptance_dir)]
             self.workspace.restore(changed, state.acceptance_commit)
             self.commit(state, "Restore frozen acceptance tests")
             self.event("acceptance_restored", {"paths": changed})
+
+    def step_acceptance(self, state: WorkflowState) -> None:
+        self._restore_frozen_suite(state)
 
         build_ok, build_fb, _ = self.run_own_gates(include_dev_tests=False)
         dev_ok, dev_fb = True, ""
@@ -930,6 +1016,13 @@ class WorkflowRun:
             if not bad and cmd and not cmd.passed:
                 bugs = [{"test": "<acceptance command>", "message": cmd.output[-3000:]}]
                 failing = ["<acceptance command>"]
+        if build_ok and not self._suite_intact(state):
+            bugs.append({"test": "<suite integrity>", "message": "Frozen acceptance files changed during verification."})
+            failing.append("<suite integrity>")
+        if build_ok:
+            for message in self.suite_mismatch(state, results):
+                bugs.append({"test": "<suite membership>", "message": message})
+                failing.append("<suite membership>")
         if build_ok and not dev_ok:
             bugs.append({"test": "<dev_tests>", "message": dev_fb[-3000:]})
             failing.append("<dev_tests>")
@@ -960,6 +1053,7 @@ class WorkflowRun:
             count = state.best_failing
             state.no_progress_rounds += 1
         elif count == 0:
+            state.last_verified_commit = state.head
             state.best_failing = 0
             state.best_commit = state.head
             state.no_progress_rounds = 0
@@ -1136,7 +1230,9 @@ class WorkflowRun:
         state.minor_findings.extend({"stage": f"review-{state.counters['review']}", **f} for f in all_findings if f["severity"] == "minor")
         self.event("review", {"open": len(state.open_findings), "minor": len(all_findings) - len(state.open_findings)})
 
-        if state.open_findings and state.counters["fix"] < self.config.limits.review_rounds:
+        if state.recovery_attempts:
+            state.next_step = "final"
+        elif state.open_findings and state.counters["fix"] < self.config.limits.review_rounds:
             state.next_step = "fix"
         elif (
             self.config.game_art.enabled
@@ -1313,9 +1409,12 @@ class WorkflowRun:
 
         def _verify_art_gates() -> tuple[bool, str, dict[str, Any] | None]:
             ok, fb, _ = self.run_own_gates(include_dev_tests=True)
-            intact = (state.acceptance_hash is None) or (self.workspace.tree_hash(self.acceptance_dir) == state.acceptance_hash)
+            intact = self._suite_intact(state)
             results, cmd = self.run_acceptance() if ok else (None, None)
-            accepted = bool(results and results.total and not results.failing and not results.skipped and cmd and cmd.passed and intact)
+            intact = intact and self._suite_intact(state)
+            differences = self.suite_mismatch(state, results) if ok else []
+            accepted = bool(results and results.total and not results.failing and not results.skipped
+                            and cmd and cmd.passed and intact and not differences)
             if not (ok and accepted):
                 if not ok:
                     return False, fb[-2000:], None
@@ -1323,6 +1422,7 @@ class WorkflowRun:
                     f"{c.id}: {(c.message or '')[-400:]}"
                     for c in (results.failing if results else [])[:6]
                 ]
+                fail_details.extend(differences)
                 return False, "Acceptance failed after art pass:\n- " + "\n- ".join(fail_details), None
 
             baseline_fps = (state.visual_evidence.get("baseline", {}).get("pacing") or {}).get("fps")
@@ -1511,38 +1611,66 @@ class WorkflowRun:
         art_record = (state.visual_evidence.get(selected_phase) or {}).get("art")
         if game_art_loop.write_art_lock(self.workspace.path, art_record):
             self.commit(state, f"Pin approved game art ({selected_phase})")
+        state.last_verified_commit = state.head
 
     def step_fix(self, state: WorkflowState) -> None:
         state.counters["fix"] += 1
-        sys_p, user_p = prompts.fix_findings_prompts(self.config, state.open_findings)
+        self._repair_findings(state, state.open_findings, f"fix-{state.counters['fix']}")
+        self.commit(state, f"Review fixes {state.counters['fix']}")
+        state.open_findings = []
+        state.next_step = "acceptance"
+
+    def _repair_findings(self, state: WorkflowState, findings: list[dict[str, Any]], label: str) -> None:
+        sys_p, user_p = prompts.fix_findings_prompts(self.config, findings)
         acc = self.acceptance_dir
         scope = ScopePolicy(
             can_read=lambda p: not p.startswith(".git/"),
             can_write=lambda p: not matches(p, acc) and p != "SPEC.md" and not p.startswith(".agentic/"),
             allow_shell=self.config.sandbox.allow_host_shell or self.config.sandbox.kind == "docker",
         )
-        self._tool_session(state, "fixer", f"fix-{state.counters['fix']}", sys_p, user_p, scope)
-        self.commit(state, f"Review fixes {state.counters['fix']}")
-        state.open_findings = []
-        state.next_step = "acceptance"
+        self._tool_session(state, "fixer", label, sys_p, user_p, scope)
+
+    def _recovery_available(self, state: WorkflowState) -> bool:
+        return (state.recovery_attempts < self.config.limits.final_repair_attempts
+                and state.elapsed_seconds < self.config.limits.wall_clock_seconds)
+
+    def step_final_repair(self, state: WorkflowState) -> None:
+        self._restore_frozen_suite(state)
+        report = state.report or {}
+        gates = report.get("gates", {})
+        findings = list(state.open_findings)
+        for name, gate in gates.items():
+            if not gate.get("passed", True):
+                findings.append({"severity": "major", "issue": f"Final gate {name} failed", "fix": json.dumps(gate)})
+        self._repair_findings(state, findings, f"final-repair-{state.recovery_attempts}")
+        self.commit(state, "Repair final verification findings")
+        state.next_step = "review" if state.open_findings or self.config.limits.review_rounds else "final"
 
     def step_final(self, state: WorkflowState) -> None:
         gates: dict[str, dict[str, Any]] = {}
         ok, fb, failed_gate = self.run_own_gates(include_dev_tests=True)
         gates["own_gates"] = {"passed": ok, "detail": fb[-1000:]}
-        intact = (state.acceptance_hash is None) or (self.workspace.tree_hash(self.acceptance_dir) == state.acceptance_hash)
+        intact = self._suite_intact(state)
         # Always run acceptance unless build/setup itself failed, so a flaky dev test never misreports acceptance as 0 tests.
         can_run_acc = ok or failed_gate == "dev_tests"
         results, cmd = self.run_acceptance() if can_run_acc else (None, None)
-        accepted = bool(results and results.total and not results.failing and not results.skipped and cmd and cmd.passed and intact)
+        intact = intact and self._suite_intact(state)
+        differences = self.suite_mismatch(state, results) if can_run_acc else []
+        accepted = bool(results and results.total and not results.failing and not results.skipped
+                        and cmd and cmd.passed and intact and not differences)
         gates["acceptance"] = {
             "passed": accepted,
             "tests": results.total if results else 0,
             "failing": [c.id for c in results.failing] if results else [],
             "suite_unchanged": intact,
+            "membership_errors": differences,
+            "skipped": [c.id for c in results.skipped] if results else [],
+            "detail": cmd.output[-1200:] if cmd and not cmd.passed else "",
+            "failures": {c.id: c.message[-500:] for c in results.failing[:8]} if results else {},
         }
-        _, lint_findings = self.run_lint()
-        gates["lint"] = {"passed": not lint_findings, "issues": len(lint_findings)}
+        lint_detail, lint_findings = self.run_lint()
+        gates["lint"] = {"passed": not lint_findings, "issues": len(lint_findings),
+                         "detail": lint_detail[-1200:] if lint_findings else ""}
         gates.update(self.plugin.final_checks(self, state))
 
         complete = ok and accepted and not lint_findings and not state.open_findings and all(g.get("passed", True) for g in gates.values())
@@ -1556,6 +1684,10 @@ class WorkflowRun:
         if state.open_findings:
             reasons.append(f"{len(state.open_findings)} open review finding(s)")
         state.stop_reason = None if complete else "; ".join(reasons)
+        if not complete:
+            state.recovery_commit = state.last_verified_commit or state.head
+            if self._recovery_available(state):
+                state.resume_at = "final_repair"
         self._finish(state, "completed" if complete else "incomplete", gates)
 
     def step_stop(self, state: WorkflowState) -> None:
@@ -1601,6 +1733,8 @@ class WorkflowRun:
                 if state.is_game or state.visual_evidence
                 else None
             ),
+            "recovery_commit": state.recovery_commit,
+            "recovery_attempts": state.recovery_attempts,
             "final_commit": self.workspace.head(),
         }
         state.report = report

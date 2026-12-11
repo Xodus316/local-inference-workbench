@@ -194,7 +194,7 @@ class PythonPlugin:
             f"Write Python `unittest.TestCase` files under `{acceptance_dir}/` named `test_*.py`. "
             "Import from the public contract stubs in `src/` or invoke the documented CLI entrypoint. "
             "Include each criterion ID (`AC-1`, ...) in the corresponding `test_*` method name or docstring. "
-            "Tests must fail cleanly with `NotImplementedError` or `AssertionError` against the stubs (never SyntaxError/NameError)."
+            "Exercise the declared public behavior with meaningful assertions; avoid test-author and harness errors."
         )
 
     def builder_guidance(self) -> str:
@@ -244,33 +244,9 @@ class BrowserAppPlugin(PythonPlugin):
             "containers, plus a 1-line placeholder `web/app.js` comment). NEVER write full game logic, full CSS, or any "
             "files under `tests/` in `contract_files` — the Tester writes `tests/acceptance/` next and the Builder "
             "implements `web/` and `tests/dev/` in Phase 2. "
-            "However, make the specification itself (`goal`, `public_interface`, `acceptance_criteria`) THOROUGH and "
-            "unambiguous for interactive games: group related requirements cleanly into **10-16 cohesive acceptance criteria** "
-            "(never inflate into 25-35 tiny fragmented ACs — e.g. combine initial ship stats into 1 AC, 4-arc directional "
-            "shields + shield absorption + regen into 1-2 ACs, weapon arcs + target-lock gating + auto-fire + cooldowns into 1-2 ACs, "
-            "working in-combat effects for EVERY requested subsystem into 1-2 ACs, and destruction + visual explosion + victory/defeat + restart "
-            "into 1-2 ACs). "
-            "PACING & TACTICAL AUTHENTICITY (for real-time tactical/strategy/starship games): "
-            "Design deliberate, authentic combat pacing — NOT a 5-second twitch arcade brawl! "
-            "Give heavy capital ships stately speed, momentum, and turn inertia (matching their canonical/requested role vs faster, "
-            "more agile cruisers/fighters), require **100% directional shield absorption per quadrant until that facing reaches 0** "
-            "(only overflow damage after a shield facing collapses should hit hull and subsystems — NEVER invent arbitrary shield bleed-through "
-            "while shields are up unless the user explicitly asked for it), require explicit target lock before player auto-fire engages "
-            "(never fire automatically at an untargeted enemy on frame 1), and tune weapon DPS, cooldowns, shield pools, and hull integrity "
-            "so an active duel lasts roughly **45-120 seconds** with clear time to maneuver, rotate fresh shield arcs, manage subsystems, "
-            "and execute tactical orders. "
-            "ASSET PIPELINE: Never write 'No 3D model files', 'No <img> elements', 'No image files loaded', or 'pure procedural 2D only' "
-            "in non-goals or acceptance criteria for visual games — 'No network calls at runtime' means ZERO external cross-origin internet/CDN "
-            "requests, while local same-origin PNG sprite sheets under `web/assets/` MUST always be allowed! "
-            "Phase 2 builds a clean runnable Canvas 2D baseline, and Phase 4 upgrades visual subjects declared in `art_subjects` "
-            "to pre-rendered 3D isometric sprite sheets/assets rendered offline in Blender and wired via `game-art.json`. "
-            "NEVER write brittle canvas pixel-bounding-box, ship hull color-scanning (e.g. 'scan canvas for red/blue hull pixels'), "
-            "or aspect-ratio assertions (e.g. `width/height > 4:1`) in acceptance criteria — ALWAYS expose a clean public "
-            "`worldToScreen(x, y)` (or entity screen `{x, y}`) helper on the game state object so click tests target exact screen "
-            "coordinates without guessing pixel colors! Visual craft, silhouettes, and styling are verified by multimodal screenshot "
-            "review in Phase 4, whereas acceptance criteria verify mechanics, inputs, state invariants, HUD/DOM contracts, "
-            "non-blank rendering, combat, subsystems, and win/loss/destruction. Keep ACs cleanly deterministic under Playwright's "
-            "virtual clock (avoid flaky multi-click sub-pixel replay determinism or wall-clock-frequency DOM probes)."
+            "Derive the scope, entities, controls and observable outcomes from the brief. Group related requirements. "
+            "Use deterministic interactions and documented public state or accessible selectors for testing. "
+            "Keep aesthetic judgement in visual review unless the brief gives a measurable requirement."
         )
 
     def tester_guidance(self, acceptance_dir: str) -> str:
@@ -293,13 +269,9 @@ class BrowserAppPlugin(PythonPlugin):
             "use `{ name: '...', exact: true }` for button roles, and ALWAYS run `python3 -m py_compile tests/acceptance/*.py` "
             "and a quick `junit_unittest.py` check before calling `finish`. "
             "Target ONLY the `#id`, `role`, `data-*`, and public state contracts declared in `SPEC.md` and the contract stubs. "
-            "NEVER forbid local same-origin image/sprite loads (`<img>`, `new Image()`, `web/assets/*.png`) — if checking offline "
-            "isolation, assert only zero EXTERNAL cross-origin requests (`!req.url().startsWith(url)`), because Phase 4 legitimately "
-            "adds local Blender 3D PNG sprite sheets under `web/assets/`. "
-            "NEVER write brittle full-canvas pixel-bounding-box, ship aspect-ratio, or canvas red/blue pixel-color scanning heuristics "
-            "(to click a ship or entity, use the public `worldToScreen(x, y)` / screen coordinates declared in `SPEC.md` — starfields, "
-            "nebulae, planets, or upgraded canonical 3D ship sprites will legitimately change canvas pixel colors!); test mechanics, "
-            "inputs, combat, subsystems, HUD updates, non-blank rendering, and ship destruction/game-over cleanly."
+            "When the project requires offline operation, distinguish bundled assets from external requests. "
+            "Test behavior through declared public controls and observable results. Use stable coordinates "
+            "or selectors rather than incidental canvas colors."
         )
 
     def builder_guidance(self) -> str:

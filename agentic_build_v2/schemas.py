@@ -141,6 +141,10 @@ class VisualCritiqueResult(StrictSchema):
     visual_issues: list[str] = Field(default_factory=list, max_length=12)
 
 
+class ChangeIntent(StrictSchema):
+    preserve_only: bool
+
+
 class TestBatchOutput(StrictSchema):
     files: list[FileEntry] = Field(min_length=1, max_length=15)
     covered_criteria: list[str] = Field(min_length=1, max_length=30)
@@ -209,6 +213,7 @@ class WorkflowState(BaseModel):
 
     # Git commits anchoring every boundary
     head: str | None = None
+    seeded_project: bool = False
     scaffold_commit: str | None = None
     contract_commit: str | None = None
     acceptance_commit: str | None = None
@@ -229,6 +234,11 @@ class WorkflowState(BaseModel):
 
     # Independent tests & execution state
     suite_size: int = 0
+    suite_ids: list[str] | None = None
+    preserve_only: bool | None = None
+    recovery_attempts: int = 0
+    recovery_commit: str | None = None
+    last_verified_commit: str | None = None
     tested_criteria: list[str] = Field(default_factory=list)
     tester_mode: Literal["author", "fix"] = "author"
     tester_feedback: str | None = None

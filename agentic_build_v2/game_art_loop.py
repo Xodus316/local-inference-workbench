@@ -89,15 +89,7 @@ def default_browser_replay(workspace: Path) -> dict[str, Any]:
         "entry": entry,
         "shots": [
             {"label": "Opening", "actions": [{"kind": "wait", "ms": 700}]},
-            {
-                "label": "Action",
-                "actions": [
-                    {"kind": "right", "x": 860, "y": 420},
-                    {"kind": "wait", "ms": 350},
-                    {"kind": "left", "x": 980, "y": 380},
-                    {"kind": "wait", "ms": 800},
-                ],
-            },
+            {"label": "Elapsed time", "actions": [{"kind": "wait", "ms": 1150}]},
             {
                 "label": "Follow-up",
                 "actions": [
@@ -353,7 +345,7 @@ def validate_art_checkpoint(
         if not assets:
             errors.append(
                 "game-art.json must register rendered runtime sprite/image assets in `assets` "
-                "(e.g. `{\"assets\": {\"galaxy\": \"web/assets/galaxy-sheet.png\", ...}}`)."
+                "(e.g. `{\"assets\": {\"subject\": \"web/assets/subject-sheet.png\", ...}}`)."
             )
         else:
             not_drawn = [k for k, v in assets.items() if not v.get("drawn")]
@@ -366,7 +358,7 @@ def validate_art_checkpoint(
         if not geometry:
             errors.append(
                 "game-art.json must include verified Blender `.blend` models in `geometry` "
-                "(e.g. `{\"geometry\": {\"galaxy\": \"assets/models/galaxy.blend\", ...}}`) — "
+                "(e.g. `{\"geometry\": {\"subject\": \"assets/models/subject.blend\", ...}}`) — "
                 "do NOT fall back to 2D-only Canvas polygons when Blender 3D modeling is required."
             )
         else:

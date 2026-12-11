@@ -88,11 +88,11 @@ class Commands(StrictModel):
 
 
 class Sandbox(StrictModel):
-    kind: Literal["local", "docker"] = "local"
-    image: str | None = None
+    kind: Literal["local", "docker"] = "docker"
+    image: str | None = "python:3.12-slim"
     gate_network: str = "none"
     extra_mounts: list[str] = Field(default_factory=list)
-    allow_host_shell: bool = True
+    allow_host_shell: bool = False
     must_not_exist: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -110,6 +110,7 @@ class Limits(StrictModel):
     implement_attempts: int = Field(2, ge=1)
     repair_rounds: int = Field(8, ge=1)
     no_progress_rounds: int = Field(3, ge=1)
+    final_repair_attempts: int = Field(1, ge=0, le=5)
     review_rounds: int = Field(3, ge=0)
     disputes_per_test: int = Field(1, ge=0)
     max_arbitrations: int = Field(3, ge=1)

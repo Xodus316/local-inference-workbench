@@ -46,9 +46,8 @@ def plan_and_contract_messages(
     if config.game_art.enabled or is_interactive:
         game_clause = (
             " If the request asks for a playable visual game, set `is_game: true`, set `modeled_game_assets: true` "
-            "when recognizable 3D craft/ships/vehicles/characters matter to the look, populate `art_subjects` with "
-            "stable subject IDs (e.g. `[\"galaxy\", \"vorcha\", \"sector\"]`) for `game-art.json`, and include a "
-            "clean 1440x900 `svg_mockup` illustrating the battlefield, ships, HUD, and effects as a visual target."
+            "when the requested visuals call for modeled assets. List their stable IDs in `art_subjects` "
+            "and provide a 1440x900 `svg_mockup` showing the main interaction and layout from the brief."
         )
     system = (
         "You are the Architect/Planner in a contract-first coding workflow. "
@@ -92,23 +91,11 @@ def plan_check_messages(
     game_check = ""
     if config.game_art.enabled or config.plugin == "browser":
         game_check = (
-            " For a playable visual game: (1) missing destruction/explosion + victory/defeat/game-over + restart "
-            "criteria is a `blocker`, NOT minor; (2) leaving user-requested ship/game subsystems without concrete "
-            "in-play mechanical effects in ACs is a `blocker`, NOT minor; (3) any AC asserting brittle full-canvas "
-            "pixel bounding-box aspect ratios, ship hull color-pixel scanning (e.g. 'scan for red/blue pixels' instead of "
-            "exposing a public `worldToScreen(x, y)` helper), or assuming an empty background is a `blocker` (visual craft belongs to "
-            "Phase 4 visual review); (4) for tactical starship/strategy duels, missing 100% directional shield "
-            "absorption per quadrant (inventing unrequested hull bleed-through while shields hold), firing automatically "
-            "without explicit target lock, or twitch 5-second pacing instead of deliberate 45-120s tactical pacing is a "
-            "`blocker`, NOT minor; (5) listing 'No 3D model files', 'No <img> elements', or 'No local image files loaded' "
-            "in non-goals or any AC when `modeled_game_assets` applies is a `blocker` (only external cross-origin network requests "
-            "should be banned — local same-origin PNG sprite sheets under `web/assets/` MUST be allowed!). "
-            "Set `is_game: true` for playable visual games, `modeled_game_assets: true` when "
-            "recognizable 3D craft/models/sprites matter, and provide `browser_replay`: "
-            "`{\"entry\": \"web/index.html\", \"shots\": [{\"label\": \"...\", \"actions\": [...]}, ...]}` with "
-            "EXACTLY 3 sequential shots (Shot 1: clean opening battlefield & HUD; Shot 2: target enemy + set course + "
-            "wait into active mid-combat beam/torpedo exchanges, NOT post-battle Game Over; Shot 3: 600-1000ms active "
-            "combat follow-up) using 1440x900 coordinates and action kinds `wait` (`ms`), `left`/`right` (`x`,`y`), `click`/`key` (`value`)."
+            " For playable games, check requested interactions against observable outcomes. Infer mechanics, pacing, "
+            "perspective and art direction from the brief and references. Use deterministic public controls and "
+            "state for interaction tests. Set is_game and modeled_game_assets according to the request. Provide "
+            "browser_replay with entry and three labeled shots (initial state, representative interaction, outcome) "
+            "at 1440x900 using wait (ms), left/right (x,y), or click/key (value) actions."
         )
     system = (
         "You are the Plan Checker. Return ONLY a JSON object matching PlanCheckResult. "
@@ -133,6 +120,15 @@ def plan_check_messages(
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def baseline_guidance(localized: bool, preserve_only: bool) -> str:
+    if not localized:
+        return "Each test must fail cleanly on the unimplemented contract."
+    if preserve_only:
+        return "Characterize observable behavior with meaningful assertions. Every test must pass on the original project."
+    return ("Reproduce the requested change with a test that fails on the original project. "
+            "Name optional tests of unchanged behavior test_preserve_* and require them to pass on the original.")
+
+
 def author_tests_messages(
     config: Config,
     plugin: DomainPlugin,
@@ -144,12 +140,13 @@ def author_tests_messages(
     rulings: list[dict[str, Any]] | None = None,
     existing_tests: dict[str, str] | None = None,
     localized_mode: bool = False,
+    preserve_only: bool = False,
 ) -> list[dict[str, str]]:
     system = (
         "You are the Independent Test Author. Return ONLY a JSON object matching TestBatchOutput. "
         "Author strict black-box acceptance tests strictly against the public contract stubs (or existing code "
-        "for localized bug fixes). Never embed an implementation. "
-        f"{plugin.tester_guidance(config.commands.acceptance_dir)}"
+        "for existing-project changes). Never embed an implementation. "
+        f"{plugin.tester_guidance(config.commands.acceptance_dir)} {baseline_guidance(localized_mode, preserve_only)}"
     )
     parts = [
         f"Acceptance directory: `{config.commands.acceptance_dir}`",
@@ -185,6 +182,7 @@ def author_tests_tool_prompts(
     feedback: str | None = None,
     rulings: list[dict[str, Any]] | None = None,
     localized_mode: bool = False,
+    preserve_only: bool = False,
 ) -> tuple[str, str]:
     system = (
         "You are the Independent Test Author. Use `write_file` / `edit_file` to create clean black-box acceptance "
@@ -193,8 +191,8 @@ def author_tests_tool_prompts(
         "`.agentic/tools/` files whose API is already documented below. "
         "Keep each test file concise and well-structured (2-4 compact files, simple readable helpers). "
         "In initial author mode, check syntax with `python3 -m py_compile` and run `junit_unittest.py` at most ONCE "
-        "(expect every test to fail cleanly on unimplemented stubs — the host runs full red-check automatically), then call `finish`. "
-        f"{plugin.tester_guidance(config.commands.acceptance_dir)}"
+        "(the host checks baseline behavior automatically), then call `finish`. "
+        f"{plugin.tester_guidance(config.commands.acceptance_dir)} {baseline_guidance(localized_mode, preserve_only)}"
     )
     parts = [
         f"Acceptance directory: `{config.commands.acceptance_dir}/`",
@@ -232,8 +230,8 @@ def implement_prompts(
     guidance = plugin.builder_guidance() if plugin is not None else ""
     system = (
         "You are the Lead Builder. Use the provided file and command tools to implement the software cleanly. "
-        "Start calling `write_file` immediately on turn 1 to create the application files — do NOT waste turns "
-        "exploring directories, checking tool versions, or inspecting tests/acceptance/ (which is hidden and forbidden). "
+        "Inspect existing source before editing it. For new files, start from the approved contract. "
+        "Use developer tests to verify changes. Independent acceptance tests are hidden during implementation. "
         "Keep reasoning concise per turn, write clean cohesive code and concise developer tests matching the configured "
         "`dev_tests` command, run `build` & `dev_tests` until green, and call `finish` when done. "
         f"{guidance}"
@@ -369,7 +367,7 @@ def art_research_queries_messages(request: str, art_subjects: list[str]) -> list
     system = (
         "Propose up to 3 concise public web/wiki reference search queries to gather crisp studio-model, orthographic, "
         "or iconic visual reference images for the main visual subjects and requested art style in this game "
-        "(for example naming the exact ship/craft class + wiki/studio model or the named reference game's isometric look). "
+        "using the subjects, perspective and references named in the brief. "
         "Return ONLY a JSON object matching ArtResearchQueries (`{\"queries\": [...]}`). "
         "Use only public subject names (never private paths or secrets)."
     )
@@ -395,8 +393,8 @@ def visual_critique_messages(
         task_instruction = (
             f"Inspect the `{phase}` gameplay screenshots and motion strip against the project brief and any "
             "planning mockup/references. Give 3-5 concrete, prioritized visual improvements the game artist "
-            "should make (ship/subject silhouettes & landmarks, proportions, shield/weapon/explosion VFX readability, "
-            "environment lighting/backdrop depth, and tactical HUD polish). Set `keep: \"candidate\"` and `status: \"refine\"`."
+            'should make based on the requested style, readability and interaction feedback. Set keep to "candidate" '
+            'and status to "refine".'
         )
     else:
         task_instruction = (
@@ -408,19 +406,14 @@ def visual_critique_messages(
         )
     if modeled_assets:
         task_instruction += (
-            " Also judge 3D/modeled silhouette accuracy and modernized isometric depth (`shape_ready: true` ONLY when "
-            "subjects look like crisp, lit 3/4 isometric 3D miniatures faithful to the researched references and "
-            "requested style — NEVER mark `shape_ready: true` for flat 2D cartoons, plain ovals/triangles, or wrong "
-            "factions/colors). Also evaluate backdrop depth (starfield, nebula, lit planet/environment), combat VFX "
-            "(sustained beams, torpedoes, localized shield flashes), and HUD elegance (sleek dark tactical console "
-            "leaving the battle arena wide open)."
+            " Judge the silhouettes, proportions, materials, camera and lighting against the supplied references. "
+            "Set shape_ready according to how closely the modeled subjects match at gameplay scale."
         )
 
     system = (
         "You are an expert Art Director & Visual Reviewer for games. "
         "Return ONLY a JSON object matching VisualCritiqueResult. "
-        "Cite exact visual observations from the attached screenshots (e.g., frame labels, overlapping shields, "
-        "distorted silhouettes, bare backgrounds, illegible HUD, missing explosion/weapon effects). "
+        "Identify frames and specific evidence such as occluded controls, unreadable text, or missing feedback. "
         "Never invent unseen elements."
     )
     text_parts = [
@@ -456,9 +449,9 @@ def game_visuals_prompts(
     retry_notes: str = "",
 ) -> tuple[str, str]:
     mode_titles = {
-        "first_pass": "First Visual & Art Pass (silhouettes, environment, VFX, tactical HUD)",
+        "first_pass": "First visual and art pass",
         "shape_refine": "Geometry & Silhouette Refinement Pass (correct proportions & landmarks)",
-        "revision": "Final Surface, Lighting, VFX & Tactical HUD Polish Pass",
+        "revision": "Final visual refinement",
     }
     system = (
         f"You are the Lead Game Artist & Graphics Engineer executing: {mode_titles.get(mode, mode)}. "
@@ -475,67 +468,21 @@ def game_visuals_prompts(
         f"Build: `{config.commands.build or 'none'}`",
         f"Dev tests: `{config.commands.dev_tests or 'none'}`",
         f"Acceptance: `{config.commands.acceptance}`",
-        "Rules for high-craft game visuals (aim for modernized AAA isometric strategy polish, e.g. modernized Star Trek: Armada):",
-        "- Ships/subjects must read as crisp, lit **3/4 isometric 3D miniatures** at gameplay scale — NEVER flat 2D "
-        "cartoon ovals or triangles — with unmistakable canonical silhouettes matching any `.agentic/in/art-references.json` "
-        "references, clear heading, 3-point space lighting (warm key + cool rim), metallic hull paneling, lit windows, "
-        "emissive engine/nacelle/collector glows, and clean isometric tactical shield-arc rings framing the outer hull (NEVER clipping inside the hull!).",
-        "- Space/arena environment must feel rich and atmospheric (cached to an offscreen canvas for locked 60 FPS): "
-        "multi-scale tinted starfield, subtle deep purple/indigo/teal volumetric nebula clouds, a large shaded 3D banded "
-        "planet with crescent shadow and atmospheric rim glow, and a faint dashed isometric tactical grid.",
-        "- Combat VFX must be sharp and dramatic: sustained multi-layer glowing beams originating from true hull weapon "
-        "hardpoints (additive blending), glowing torpedoes/pulses with trails, localized shield-bubble impact ripples on "
-        "the struck facing, target-lock corner brackets, engine glow halos, and a multi-stage hull-breach explosion + debris when destroyed.",
-        "- Tactical HUD must be sleek, dark, and modernized (`rgba(8, 13, 22, 0.84)` panels with subtle crisp borders, "
-        "compact top-left/left ship schematic with 4-arc shield gauges + subsystem bars, compact target card, corner "
-        "isometric tactical minimap, and crisp typography) — leaving at least 70% of the 1440x900 viewport open for the battle!",
-        "- Keep temporary scripts or scratch renders outside `web/` (or clean them up); never leave broken imports or slow per-frame canvas blurs.",
+        "Match the brief, reference images and approved mockup. Preserve the requested perspective, "
+        "composition, palette, interaction feedback and frame pacing. Inspect the result at gameplay scale.",
     ]
     if modeled_assets and has_blender:
         parts.append(
-            "MANDATORY Blender 3D Isometric Sprite-Sheet Pipeline (`blender --background`): "
-            "The host ENFORCES verified Blender 3D models and drawn runtime PNGs — a 2D-only Canvas fallback WILL BE REJECTED! "
-            "Follow this exact workflow:\n"
-            "1. Inspect `.agentic/in/art-references.json` and call `view_image('.agentic/in/art-reference-1.png')` etc. "
-            "to study the exact silhouette, proportions, hull colors, and landmarks of each subject.\n"
-            "2. Write a clean Python Blender script (e.g. `assets/build_models.py`) using `bpy` (and `.agentic/in/game_surface.py` "
-            "helpers `profile`, `patch`, `mesh` if helpful) to build detailed, multi-part, smooth-shaded 3D meshes for EACH subject "
-            "and save editable `.blend` files under `assets/models/<subject>.blend` (e.g. `assets/models/galaxy.blend`, `assets/models/vorcha.blend`). "
-            "Make silhouettes unmistakable: give saucer-based ships a wide circular/transverse elliptical primary hull + swept neck + "
-            "secondary hull + twin glowing nacelles on pylons, and give Klingon/cruiser ships a cobra forward pod + long dorsal neck + "
-            "wide swept T-wings + outboard nacelles with glowing emitters — NEVER generic cigars, surfboards, or stick triangles!\n"
-            "3. Render **TRUE 3/4 ISOMETRIC multi-heading transparent PNG sprite sheets** (16 headings rotated smoothly around Z): "
-            "use an **orthographic camera elevated ~38-42° above the horizontal plane** looking at `(0,0,0)` via `TrackTo` "
-            "(e.g. location `(0, -14, 11.5)` — NEVER straight top-down `(0,0,15)`!), and light with a **bright high-elevation "
-            "SUN key light** (`energy = 4.0`, angled from upper-front-left so the entire dorsal hull is crisp and brightly modeled, "
-            "NEVER dark black!), a **cool cyan/blue SUN rim light** (`energy = 2.0`, upper-back-right), and soft world ambient "
-            "(`strength = 0.4`, `film_transparent = True`), Cycles CPU with `scene.cycles.use_denoising = False` and `samples = 16` "
-            "(or `BLENDER_EEVEE`), stitched into `web/assets/<subject>-sheet.png` (`256x256` cells via Pillow).\n"
-            "4. Also render crisp study PNGs under `assets/studies/<subject>-study.png` (showing multiple 3/4 isometric headings "
-            "composited over a dark space swatch) and call `view_image('assets/studies/<subject>-study.png')` to inspect silhouettes "
-            "and lighting BEFORE wiring into the game! Keep `view_image` calls focused (1-2 combined contact sheets).\n"
-            "5. Load each sprite sheet in `web/` via `new Image()` (`HTMLImageElement`, e.g. `img.src = 'assets/galaxy-sheet.png'`) "
-            "and draw the heading frame closest to `ship.heading` using `ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh)` "
-            "(keep procedural draw ONLY while `!img.complete || !img.naturalWidth`). IMPORTANT: drawing via `HTMLImageElement` is "
-            "required so `.agentic/out/art-usage.json` verifies `drawn: true`! Do NOT break existing canvas click/target hit-testing, "
-            "HUD DOM element IDs/bar widths, or simulation determinism — run `dev_tests` AND `acceptance` before calling `finish`!\n"
-            "6. Register EVERY modeled subject in `game-art.json` at the repo root:\n"
-            "   `{\"assets\": {\"galaxy\": \"web/assets/galaxy-sheet.png\", \"vorcha\": \"web/assets/vorcha-sheet.png\"}, "
-            "\"geometry\": {\"galaxy\": \"assets/models/galaxy.blend\", \"vorcha\": \"assets/models/vorcha.blend\"}, "
-            "\"studies\": [{\"label\": \"Galaxy 3D study\", \"path\": \"assets/studies/galaxy-study.png\"}, ...]}`."
+            "Use Blender offline to produce editable geometry, runtime images, and rendered study PNGs. "
+            "Use the project's requested camera, lighting, style and poses. Inspect a study with view_image. "
+            "Register matching subject IDs and paths under assets and geometry in game-art.json, plus labeled "
+            "study paths in studies. Load and draw the registered images in the actual interface so the "
+            "host can verify their use during replay."
         )
         if mode == "shape_refine":
-            parts.append(
-                "Focus specifically on correcting 3D mesh silhouettes, hull proportions, wing/nacelle/saucer/neck ratios, "
-                "and camera elevation flagged in the critique and studies; re-save `.blend` files and re-render the sprite sheets."
-            )
+            parts.append("Correct the proportions and viewpoints identified by the critique and rerender.")
         elif mode == "revision":
-            parts.append(
-                "LOCKED GEOMETRY: Do NOT alter the mesh vertices/faces of the approved `.blend` files in `game-art.json` "
-                "(the host verifies `.blend` mesh hashes are unchanged!). Focus on upgrading hull shaders/materials, paneling, "
-                "lighting contrast, emissive glows, re-rendering crisper sprite sheets from the locked `.blend` meshes, and "
-                "polishing the space nebula/planet backdrop, beam/torpedo/shield/explosion VFX, and sleek tactical HUD."
-            )
+            parts.append("Preserve the approved mesh geometry while refining materials, lighting and presentation.")
     if critique:
         parts.append(f"Visual critique from Art Director:\n{json.dumps(critique, indent=2)}")
     if fit_feedback:

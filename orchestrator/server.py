@@ -109,7 +109,8 @@ class Handler(BaseHTTPRequestHandler):
         run_id, action = match.groups()
         uuid.UUID(run_id)
         if method == "GET" and action is None:
-            return runtime.store.get(run_id)
+            row = runtime.store.get(run_id)
+            return {**row, "can_resume": runtime.can_resume(row)}
         if method == "POST" and action:
             payload = self.json_body()
             if action == "cancel" and payload == {}:

@@ -100,6 +100,8 @@ def main(argv: list[str] | None = None) -> int:
             "counters": data["counters"],
             "best_failing": data["best_failing"],
             "stop_reason": data["stop_reason"],
+            "resume_at": data.get("resume_at"),
+            "recovery_commit": data.get("recovery_commit"),
             "error": data["error"],
         }, indent=2))
         return 0

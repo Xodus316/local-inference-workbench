@@ -19,6 +19,16 @@ General coding defaults to **Agentic Build v2** (`agentic_build_v2`, policy `age
 
 > Legacy `agentic-build-v1` (OpenCode + game graphics/Blender refinement) remains supported when selected explicitly via `"policy": "agentic-build-v1"` or a legacy v1 profile config.
 
+## Existing projects, verification and recovery
+
+Use `general-coding start --seed-dir <project>` with a v2 profile for an existing project. The verifier distinguishes externally visible changes from behavior-preserving refactors. A bug or new feature needs a failing reproduction on the original project. Additional tests named `test_preserve_*` must pass on the original project. A pure refactor requires passing characterization tests before and after implementation.
+
+The host freezes the JUnit test identities and their multiplicities alongside the acceptance files. Implementation checks, visual edits and final verification compare the observed cases against this manifest. Older checkpoints reconstruct the manifest from the frozen baseline and saved suite size.
+
+After a final gate fails, `general-coding resume --run <directory>` starts a focused repair from the saved verified checkpoint. The report records the checkpoint and failed gates. The repair uses the remaining wall-clock budget and reruns the final checks. Set `limits.final_repair_attempts` to adjust the default of one recovery attempt. Earlier phases and the accepted art pass remain available in the run history.
+
+The optional visual phase takes its subjects, mechanics, camera and style from the brief and supplied references. The tactical duel has a separate [benchmark art brief](../benchmarks/starship-duel/art-direction.md).
+
 ## Legacy graphics and UI for games (`agentic-build-v1`)
 
 1. **Planning.** The planner draws the intended game view in an SVG block in `SPEC.md`. The host renders it to `visual-evidence/planning/plan.png` before plan approval. Supply reference screenshots using the Workbench Build form, repeated CLI `--visual-reference path.png` arguments, or the Build request’s `visual_references` array of `{label, png_base64}` objects. The run keeps the original PNGs and a local vision reviewer describes them for the planner. Reference URLs and research captions remain text. A new game’s first gameplay screenshot comes after implementation.
@@ -101,7 +111,7 @@ Enable General in the service configuration and submit a normal Build request fr
 }
 ```
 
-Preparation freezes the prompt, attachments, role profiles, project commands, and Docker image ID in the approval. Pauses take effect at step boundaries. Existing approved `agentic-build-v1` and `general-coding-v1` runs retain their original engines. [Historical General v1 configuration and replay](general-coding-v1.md)
+Workbench General v2 requires a Docker profile with `gate_network` set to `none`. The bundled Python profile uses `python:3.12-slim`. Make the configured image available locally before preparation. Preparation freezes the prompt, attachments, role profiles, project commands, and Docker image ID in the approval. For trusted CLI projects, an explicit `sandbox.kind` of `local` uses the local test runner. Set `allow_host_shell` to enable agent shell tools in stages that do not require filesystem masks. Pauses take effect at step boundaries. Existing approved `agentic-build-v1` and `general-coding-v1` runs retain their original engines. [Historical General v1 configuration and replay](general-coding-v1.md)
 
 ## Default General coding lineup (`agentic-build-v2`)
 

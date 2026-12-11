@@ -12,6 +12,7 @@ from agentic_build_v2.llm import ChatResponse, HttpLLMClient, LLMUsage, Scripted
 from agentic_build_v2.plugins import BrowserAppPlugin
 from agentic_build_v2.schemas import (
     AcceptanceCriterion,
+    ChangeIntent,
     ArbitrationOutput,
     DiagnosisOutput,
     FileEntry,
@@ -443,7 +444,7 @@ class TestAgenticBuildV2(unittest.TestCase):
             return ChatResponse(tool_calls=[ToolCall(id="e2", name="finish", arguments={"summary": "Retained zero totals."})])
 
         llm = ScriptedLLMClient(
-            structured_handlers={"tester": tester_handler},
+            structured_handlers={"tester": tester_handler, "planner": lambda _: ChangeIntent(preserve_only=False)},
             tool_handlers={"implementer": impl_handler},
         )
         with tempfile.TemporaryDirectory() as tmp:
