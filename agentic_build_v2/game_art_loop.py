@@ -18,6 +18,7 @@ import shutil
 from types import SimpleNamespace
 import urllib.parse
 import urllib.request
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -358,7 +359,7 @@ def validate_art_checkpoint(
         if not geometry:
             errors.append(
                 "game-art.json must include verified Blender `.blend` models in `geometry` "
-                "(e.g. `{\"geometry\": {\"subject\": \"assets/models/subject.blend\", ...}}`) — "
+                "(e.g. `{\"geometry\": {\"subject\": \"assets/models/subject.blend\", ...}}`) â€” "
                 "do NOT fall back to 2D-only Canvas polygons when Blender 3D modeling is required."
             )
         else:
@@ -505,6 +506,7 @@ _REF_USER_AGENT = "local-inference-workbench/1.0 (+https://localhost)"
 _SKIP_IMAGE_TOKENS = (
     "logo", "icon", "favicon", "avatar", "sprite", "badge", "button",
     "banner", "spacer", "pixel", "placeholder", "doubleclick", "analytics",
+    "masthead", "header", "footer", "sidebar", "navigation",
     "site-logo", "wiki-wordmark", "fandom-logo", "social", "spinner",
 )
 
@@ -533,7 +535,7 @@ def _download_image_as_png(url: str, timeout: int = 12, referer: str | None = No
         with Image.open(io.BytesIO(raw)) as img:
             rgb = img.convert("RGB")
             w, h = rgb.size
-            if max(w, h) < 200 or min(w, h) < 96:
+            if max(w, h) < 200 or min(w, h) < 96 or max(w, h) > 4 * min(w, h):
                 return None
             # Reject flat blank/single-color placeholder images
             extrema = rgb.getextrema()
@@ -589,7 +591,39 @@ def _mediawiki_pageimage(page_url: str, timeout: int = 10) -> list[str]:
     return urls
 
 
-def _extract_page_images(page_url: str, timeout: int = 10) -> list[str]:
+class _ArticleImages(HTMLParser):
+    """Rank article illustrations, including full-size links on older gallery pages."""
+
+    def __init__(self, query: str):
+        super().__init__()
+        self.terms = {s for s in re.findall(r"[a-z0-9]+", query.lower()) if len(s) >= 3}
+        self.link = ""
+        self.candidates: list[tuple[int, str]] = []
+
+    def handle_starttag(self, tag, attrs):
+        fields = {k: v or "" for k, v in attrs}
+        if tag == "a":
+            self.link = fields.get("href", "")
+        elif tag == "meta" and (fields.get("property") or fields.get("name")) in ("og:image", "twitter:image"):
+            self.candidates.append((1, fields.get("content", "")))
+        elif tag == "img":
+            src = fields.get("data-src") or fields.get("src", "")
+            description = " ".join(fields.get(k, "") for k in ("alt", "title", "id", "class"))
+            if any(token in (src + " " + description).lower() for token in _SKIP_IMAGE_TOKENS):
+                return
+            linked = self.link if re.search(r"\.(png|jpe?g|webp)(?:$|[?#])", self.link, re.I) else ""
+            matches = self.terms.intersection(re.findall(r"[a-z0-9]+", (description + " " + src + " " + linked).lower()))
+            score = 2 * len(matches)
+            if linked:
+                self.candidates.append((score + 3, linked))
+            self.candidates.append((score, src))
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self.link = ""
+
+
+def _extract_page_images(page_url: str, timeout: int = 10, query: str = "") -> list[str]:
     """Safely extract candidate reference image URLs from a public web page (og:image + content <img>)."""
     candidates: list[str] = []
     # Try MediaWiki pageimages API first for clean infobox images (e.g. Memory Alpha, Wikipedia, Fandom)
@@ -610,21 +644,9 @@ def _extract_page_images(page_url: str, timeout: int = 10) -> list[str]:
     except Exception:
         return candidates
 
-    raw_urls: list[str] = []
-    # High-priority social/article primary images
-    for pattern in (
-        r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
-        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\']',
-    ):
-        raw_urls.extend(re.findall(pattern, raw_html, flags=re.IGNORECASE))
-    # Content <img> tags (prefer data-src / src on non-UI images)
-    for m in re.finditer(r'<img\b[^>]+>', raw_html, flags=re.IGNORECASE):
-        tag = m.group(0)
-        for attr in ("data-src", "src"):
-            am = re.search(rf'\b{attr}=["\']([^"\']+)["\']', tag, flags=re.IGNORECASE)
-            if am:
-                raw_urls.append(am.group(1))
-                break
+    parser = _ArticleImages(query)
+    parser.feed(raw_html)
+    raw_urls = [url for _, url in sorted(parser.candidates, key=lambda item: -item[0])]
 
     seen = set(candidates)
     for u in raw_urls:
@@ -669,7 +691,7 @@ def _search_exa_reference_images(query: str, limit: int = 4, timeout: int = 12) 
         title = str(row.get("title") or query).strip()[:100]
         if not page_url.startswith(("http://", "https://")):
             continue
-        for img_url in _extract_page_images(page_url, timeout=min(timeout, 10)):
+        for img_url in _extract_page_images(page_url, timeout=min(timeout, 10), query=query):
             if img_url not in seen_img:
                 seen_img.add(img_url)
                 found.append((title, img_url, page_url))
@@ -802,13 +824,13 @@ def collect_visual_frames(
     # Also attach the crispest individual frames (opening + busy action + studies) so fine details are readable.
     extras: list[tuple[str, dict[str, Any]]] = []
     for item in (cur.get("images") or [])[:2]:
-        extras.append((f"{phase} — {item['label']}", item))
+        extras.append((f"{phase} â€” {item['label']}", item))
     for item in studies[:2]:
-        extras.append((f"Study — {item['label']}", item))
+        extras.append((f"Study â€” {item['label']}", item))
     for item in (state.reference_images or [])[:1]:
-        extras.append((f"Reference — {item['label']}", item))
+        extras.append((f"Reference â€” {item['label']}", item))
     for item in (state.art_research or [])[:1]:
-        extras.append((f"Researched — {item['label']}", item))
+        extras.append((f"Researched â€” {item['label']}", item))
 
     for label, rec in extras:
         if len(frames) >= max_frames:

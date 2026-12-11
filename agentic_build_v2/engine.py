@@ -643,8 +643,10 @@ class WorkflowRun:
             state.art_research = game_art_loop.research_visual_references(
                 self.dir, proposed.visual_queries, max_images=3, timeout=cfg.timeout_seconds,
             )
-            if not state.art_research:
-                report["errors"].append("No usable public reference images were retrieved.")
+            represented = {item.get("query") for item in state.art_research}
+            for query in proposed.visual_queries:
+                if query not in represented:
+                    report["errors"].append(f"No usable public reference image for: {query}")
             if not queries:
                 report["status"] = "completed" if state.art_research else "failed"
             elif report["errors"] and (state.art_research or report["sources"]):

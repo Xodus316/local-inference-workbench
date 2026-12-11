@@ -56,6 +56,15 @@ def _make_config(
 
 
 class TestAgenticBuildV2(unittest.TestCase):
+    def test_research_prefers_linked_subject_to_page_branding(self):
+        from agentic_build_v2.game_art_loop import _ArticleImages
+
+        page = _ArticleImages("station platform")
+        page.feed('<img src=art.jpg alt="Site header"><img src=unrelated.jpg>'
+                  '<a href=images/station.png><img src=small.jpg alt="station platform"></a>')
+        ranked = [url for _, url in sorted(page.candidates, key=lambda item: -item[0])]
+        self.assertEqual(ranked, ["images/station.png", "small.jpg", "unrelated.jpg"])
+
     def test_standard_contract_first_end_to_end_two_gpu_swaps(self):
         """Full contract-first flow completes cleanly with exactly 2 GPU swaps and black-box isolation."""
         cfg = _make_config()
@@ -1093,6 +1102,7 @@ class TestAgenticBuildV2(unittest.TestCase):
         def fake_research(run_dir, queries, **kwargs):
             rec = game_art_loop.retain_png(run_dir, "research", "reference-1.png", "Galaxy ref", tiny_png)
             rec["source"] = "https://commons.wikimedia.org/wiki/File:example.png"
+            rec["query"] = queries[0]
             return [rec]
 
         critique_calls: list[str] = []
