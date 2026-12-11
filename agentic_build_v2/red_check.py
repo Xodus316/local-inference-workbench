@@ -31,6 +31,17 @@ TEST_AUTHOR_CRASH_MARKERS = (
     "is not defined",
 )
 
+# Legitimate browser-stub failures when acceptance tests read properties of an unimplemented
+# JS global (e.g. `window.game.state` on a 1-line placeholder stub) before Phase 2 builds it.
+ALLOWED_BROWSER_STUB_TYPEERRORS = (
+    "Cannot read properties of undefined",
+    "Cannot read properties of null",
+    "Cannot set properties of undefined",
+    "Cannot set properties of null",
+    "undefined is not an object",
+    "null is not an object",
+)
+
 
 @dataclass
 class RedCheckReport:
@@ -81,6 +92,8 @@ def classify_red_failure(case: junit.Case) -> str | None:
     msg = case.message or ""
     for marker in TEST_AUTHOR_CRASH_MARKERS:
         if marker in msg:
+            if marker == "TypeError:" and any(ok in msg for ok in ALLOWED_BROWSER_STUB_TYPEERRORS):
+                continue
             return f"{case.id}: test crashed with test-author error ({marker.rstrip(':')})"
     return None
 

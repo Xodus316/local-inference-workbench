@@ -33,6 +33,11 @@ def main(argv: list[str] | None = None) -> int:
         "--lineup-pin", "--general-lineup", dest="lineup_pin",
         help="Path to general-lineup-pin.json for single-GPU hardware ownership (default: HyperQwen -> Seal2 -> Seal2)",
     )
+    start.add_argument("--game-art", action="store_true", help="Enable Phase 4 visual/game-art refinement loop")
+    start.add_argument(
+        "--visual-reference", action="append", default=[],
+        help="Optional reference PNG/JPG image path for visual/game-art refinement (up to 3)",
+    )
 
     resume = sub.add_parser("resume", help="Resume a paused or failed run")
     resume.add_argument("--run", required=True, help="Existing run directory")
@@ -50,6 +55,13 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config(args.config)
         if args.tier:
             cfg = cfg.model_copy(update={"tier": args.tier})
+        if args.game_art or args.visual_reference:
+            refs = list(cfg.game_art.visual_references)
+            for p in args.visual_reference[:3]:
+                refs.append({"label": Path(p).stem, "path": str(Path(p).resolve())})
+            cfg = cfg.model_copy(update={
+                "game_art": cfg.game_art.model_copy(update={"enabled": True, "visual_references": refs[:3]}),
+            })
         if args.lineup_pin:
             from .lineup_lease import with_general_lineup
             cfg = with_general_lineup(cfg, args.lineup_pin)

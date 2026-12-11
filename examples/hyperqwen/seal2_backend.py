@@ -55,6 +55,25 @@ class Bridge(OriginalTerminalBridge):
 
     def _forward(self, handler, body, result, started):
         self._image_token_delta = 0
+        # Account for inline PNG image_url attachments sent directly by multimodal callers (e.g. v2 Phase 4).
+        for msg in body.get("messages") or ():
+            content = msg.get("content")
+            if not isinstance(content, list):
+                continue
+            for part in content:
+                if not isinstance(part, dict) or part.get("type") != "image_url":
+                    continue
+                url = str((part.get("image_url") or {}).get("url") or "")
+                prefix = "data:image/png;base64,"
+                if url.startswith(prefix):
+                    try:
+                        head = base64.b64decode(url[len(prefix) : len(prefix) + 40])
+                        if len(head) >= 24 and head[:8] == b"\x89PNG\r\n\x1a\n":
+                            width = int.from_bytes(head[16:20], "big")
+                            height = int.from_bytes(head[20:24], "big")
+                            self._image_token_delta += ((width + 31) // 32) * ((height + 31) // 32) - 1
+                    except Exception:
+                        pass
         if self.artist_frames and result.get("stage") == "agentic_game_artist":
             from native_adapter import is_opencode_compaction
             message = None

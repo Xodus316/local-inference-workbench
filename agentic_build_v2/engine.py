@@ -25,13 +25,14 @@ from langgraph.graph import END, START, StateGraph
 from agentic_build import junit
 from agentic_build.workspace import Workspace, matches
 
-from . import prompts, red_check
+from . import game_art_loop, prompts, red_check
 from .config import Config, ModelProfile
 from .llm import HttpLLMClient, LLMClient
 from .plugins import DomainPlugin, get_plugin
-from .runner import JUNIT, CommandResult, make_runner
+from .runner import JUNIT, CommandResult, make_runner, resolve_artist_image
 from .schemas import (
     ArbitrationOutput,
+    ArtResearchQueries,
     DiagnosisOutput,
     FailureSnapshot,
     PlanAndContract,
@@ -39,6 +40,7 @@ from .schemas import (
     PlannerDocQueries,
     ReviewOutput,
     TestBatchOutput,
+    VisualCritiqueResult,
     WorkflowState,
 )
 from .tool_loop import ScopePolicy, normalize_relpath, run_tool_loop
@@ -54,6 +56,11 @@ STEPS = (
     "arbitrate",
     "review",
     "fix",
+    "game_baseline",
+    "game_art_research",
+    "game_visuals",
+    "game_shape_refine",
+    "game_revision",
     "final",
     "stop",
 )
@@ -222,6 +229,10 @@ class WorkflowRun:
             contract_commit=head,
             criteria=criteria,
         )
+        if config.game_art.visual_references:
+            state.reference_images = game_art_loop.stage_configured_references(
+                run.dir, config.game_art.visual_references,
+            )
         run.state = state
         run.save()
         run.event("created", {"tier": tier, "plugin": run.plugin.name, "first_step": first_step})
@@ -391,6 +402,10 @@ class WorkflowRun:
         scope: ScopePolicy,
         *,
         mask_paths: list[str] | None = None,
+        initial_images: list[tuple[str, bytes]] | None = None,
+        enable_view_image: bool = False,
+        image_override: str | None = None,
+        max_turns_override: int | None = None,
     ):
         model_name, profile = self.config.profile_for(role)
         endpoint = self.lease.acquire(model_name, state)
@@ -399,7 +414,7 @@ class WorkflowRun:
         transcript = self.dir / "sessions" / f"{seq:03d}-{role}-{label}.json"
 
         def _run_cmd(cmd: str) -> tuple[int | None, str]:
-            r = self.run_command(cmd, mask_paths=mask_paths)
+            r = self.run_command(cmd, mask_paths=mask_paths, image_override=image_override)
             return r.exit_code, r.output
 
         result = run_tool_loop(
@@ -415,10 +430,12 @@ class WorkflowRun:
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             run_cmd=_run_cmd,
-            max_turns=self.config.limits.max_tool_turns,
+            max_turns=max_turns_override or self.config.limits.max_tool_turns,
             timeout=self._remaining_timeout(self.config.limits.llm_timeout_seconds),
             max_output_chars=self.config.limits.max_tool_output_chars,
             transcript_path=transcript,
+            initial_images=initial_images,
+            enable_view_image=enable_view_image,
         )
         self.event("tool_session", {
             "role": role, "model": model_name, "label": label, "ok": result.ok,
@@ -428,13 +445,26 @@ class WorkflowRun:
         })
         return result
 
-    def run_command(self, command: str, cwd: Path | None = None, *, mask_paths: list[str] | None = None) -> CommandResult:
+    def run_command(
+        self,
+        command: str,
+        cwd: Path | None = None,
+        *,
+        mask_paths: list[str] | None = None,
+        image_override: str | None = None,
+    ) -> CommandResult:
         started = self.clock()
         timeout = self._remaining_timeout(self.config.limits.command_timeout_seconds)
         try:
-            res = self.runner.run(command, cwd or self.workspace.path, timeout, mask_paths=mask_paths)
+            res = self.runner.run(
+                command, cwd or self.workspace.path, timeout,
+                mask_paths=mask_paths, image_override=image_override,
+            )
         except TypeError:
-            res = self.runner.run(command, cwd or self.workspace.path, timeout)
+            try:
+                res = self.runner.run(command, cwd or self.workspace.path, timeout, mask_paths=mask_paths)
+            except TypeError:
+                res = self.runner.run(command, cwd or self.workspace.path, timeout)
         self.event("command", {
             "command": command, "exit_code": res.exit_code, "timed_out": res.timed_out,
             "seconds": round(self.clock() - started, 3),
@@ -596,6 +626,20 @@ class WorkflowRun:
         state.contract_commit = sha
         state.contract_paths = written_paths
         state.criteria = [c.id for c in plan.acceptance_criteria]
+        state.is_game = bool(plan.is_game) or state.is_game
+        state.modeled_game_assets = bool(plan.modeled_game_assets) or state.modeled_game_assets
+        if plan.art_subjects:
+            state.art_subjects = list(plan.art_subjects)
+        if self.config.game_art.enabled and self.plugin.name == "browser":
+            svg_text = game_art_loop.extract_svg_mockup(spec_path.read_text(encoding="utf-8"), plan.svg_mockup)
+            if svg_text:
+                mockup_rec = game_art_loop.capture_mockup(
+                    self.dir, self.workspace.path, self.runner, svg_text,
+                    timeout=self._remaining_timeout(self.config.limits.command_timeout_seconds),
+                )
+                if mockup_rec:
+                    state.planning_mockup_image = mockup_rec
+                    self.event("game_plan_mockup", mockup_rec)
         if self.config.skip_plan_check:
             if self.config.approve_plan and not state.plan_approved:
                 state.status = "awaiting_approval"
@@ -653,6 +697,10 @@ class WorkflowRun:
             return
 
         state.active_plan_blockers = []
+        state.is_game = bool(check.is_game) or state.is_game
+        state.modeled_game_assets = bool(check.modeled_game_assets) or state.modeled_game_assets
+        if check.browser_replay:
+            state.browser_replay = check.browser_replay
         if self.config.approve_plan and not state.plan_approved:
             state.status = "awaiting_approval"
             state.resume_at = "author_tests"
@@ -939,14 +987,14 @@ class WorkflowRun:
             state.next_step = "final" if skip_rev else "review"
             return
 
+        if not rolled_back:
+            state.bugs = bugs
+            state.last_failing = failing
+
         if state.no_progress_rounds >= self.config.limits.no_progress_rounds:
             raise WorkflowStopped(f"No progress for {state.no_progress_rounds} rounds; {count} failing: {', '.join(sig[:5])}")
         if state.counters["repair"] >= self.config.limits.repair_rounds:
             raise WorkflowStopped(f"Repair round limit ({self.config.limits.repair_rounds}) reached; {count} failing: {', '.join(sig[:5])}")
-
-        if not rolled_back:
-            state.bugs = bugs
-            state.last_failing = failing
 
         # Trigger diagnosis whenever the exact failing test set repeats (even if git tree changed!)
         effective_sig = sorted(state.last_failing) if rolled_back else sig
@@ -1090,8 +1138,379 @@ class WorkflowRun:
 
         if state.open_findings and state.counters["fix"] < self.config.limits.review_rounds:
             state.next_step = "fix"
+        elif (
+            self.config.game_art.enabled
+            and self.plugin.name == "browser"
+            and state.is_game
+            and state.selected_art_phase is None
+        ):
+            state.next_step = "game_baseline"
         else:
             state.next_step = "final"
+
+    # ---- Phase 4: Visual & Game-Art Refinement (warm on Phase 3 multimodal model) ---------------
+
+    def _get_artist_image(self) -> str | None:
+        if not self.config.game_art.use_blender or self.config.sandbox.kind != "docker":
+            return None
+        if not hasattr(self, "_cached_artist_image"):
+            self._cached_artist_image = resolve_artist_image(
+                self.config.sandbox.image, self.config.game_art.artist_image,
+            )
+        return self._cached_artist_image
+
+    def _verify_vision_once(self, state: WorkflowState, frames: list[tuple[str, bytes]]) -> None:
+        if state.vision_verified or not frames:
+            return
+        model_name, _ = self.config.profile_for("visual_critic")
+        if hasattr(self.lease, "verify_vision"):
+            receipt = self.lease.verify_vision(model_name, frames, timeout=90)
+            if receipt is not None:
+                state.vision_verified = bool(receipt.get("passed"))
+                if not state.vision_verified:
+                    self.event("vision_warning", {"model": model_name, "reason": "blind vision check failed"})
+                return
+        state.vision_verified = True
+
+    def _capture_art_phase(
+        self,
+        state: WorkflowState,
+        phase: str,
+        *,
+        baseline_fps: float | None = None,
+    ) -> dict[str, Any]:
+        replay = game_art_loop.normalize_replay(state.browser_replay, self.workspace.path)
+        state.browser_replay = replay
+        artist_img = self._get_artist_image() if state.modeled_game_assets else None
+        try:
+            evidence = game_art_loop.capture_gameplay(
+                self.dir,
+                self.workspace.path,
+                self.runner,
+                phase,
+                replay,
+                baseline_fps=baseline_fps,
+                artist_image=artist_img,
+                timeout=self._remaining_timeout(self.config.limits.command_timeout_seconds),
+            )
+        except game_art_loop.ArtCaptureError:
+            # Retry once with generic safe replay if plan_checker's selectors/clicks broke
+            fallback = game_art_loop.default_browser_replay(self.workspace.path)
+            state.browser_replay = fallback
+            state.replay_corrected = True
+            evidence = game_art_loop.capture_gameplay(
+                self.dir,
+                self.workspace.path,
+                self.runner,
+                phase,
+                fallback,
+                baseline_fps=baseline_fps,
+                artist_image=artist_img,
+                timeout=self._remaining_timeout(self.config.limits.command_timeout_seconds),
+            )
+        evidence["revision"] = state.head
+        state.visual_evidence[phase] = evidence
+        self.event("game_capture", {
+            "phase": phase,
+            "revision": state.head,
+            "fps": (evidence.get("pacing") or {}).get("fps"),
+            "weakest_iou": (evidence.get("art") or {}).get("weakest_iou"),
+            "assets": sorted((evidence.get("art") or {}).get("assets", {}).keys()),
+        })
+        return evidence
+
+    def _critique_visuals(
+        self,
+        state: WorkflowState,
+        phase: str,
+        *,
+        prior_phase: str | None = None,
+    ) -> VisualCritiqueResult:
+        frames, legend = game_art_loop.collect_visual_frames(
+            self.dir, state, phase, prior_phase=prior_phase,
+        )
+        # Ensure active model is resident and vision verified once
+        model_name, _ = self.config.profile_for("visual_critic")
+        self.lease.acquire(model_name, state)
+        self._verify_vision_once(state, frames)
+
+        ev = state.visual_evidence.get(phase, {})
+        fit_fb = game_art_loop.fit_feedback_text(ev.get("art"))
+        msgs = prompts.visual_critique_messages(
+            state.prompt,
+            phase,
+            legend,
+            frames,
+            prior_phase=prior_phase,
+            modeled_assets=state.modeled_game_assets,
+            fit_feedback=fit_fb,
+            pacing=ev.get("pacing"),
+        )
+        critique: VisualCritiqueResult = self._structured(state, "visual_critic", msgs, VisualCritiqueResult)
+        ev["critique"] = critique.model_dump()
+        self.event("visual_critique", {
+            "phase": phase,
+            "prior_phase": prior_phase,
+            "keep": critique.keep,
+            "status": critique.status,
+            "shape_ready": critique.shape_ready,
+            "priorities": critique.priorities,
+        })
+        return critique
+
+    def _run_art_pass(
+        self,
+        state: WorkflowState,
+        *,
+        mode: str,
+        phase_name: str,
+        prior_phase: str,
+        counter_key: str,
+    ) -> tuple[str, VisualCritiqueResult | None]:
+        state.counters[counter_key] = state.counters.get(counter_key, 0) + 1
+        base_sha = state.head
+        assert base_sha is not None
+
+        refs = [*(state.reference_images or []), *(state.art_research or [])]
+        game_art_loop.stage_references_into_workspace(self.dir, self.workspace.path, refs)
+        prior_ev = state.visual_evidence.get(prior_phase, {})
+        frames, _ = game_art_loop.collect_visual_frames(self.dir, state, prior_phase)
+        artist_img = self._get_artist_image() if state.modeled_game_assets else None
+
+        spec_md = (self.workspace.path / "SPEC.md").read_text(encoding="utf-8") if (self.workspace.path / "SPEC.md").is_file() else state.prompt
+        sys_p, user_p = prompts.game_visuals_prompts(
+            self.config,
+            mode=mode,
+            spec_md=spec_md,
+            critique=prior_ev.get("critique"),
+            art_subjects=state.art_subjects,
+            modeled_assets=state.modeled_game_assets,
+            has_blender=bool(artist_img),
+            fit_feedback=game_art_loop.fit_feedback_text(prior_ev.get("art")),
+            pacing=prior_ev.get("pacing"),
+            gate_error=state.art_gate_error,
+            retry_notes=state.art_retry_notes,
+        )
+        acc = self.acceptance_dir
+        scope = ScopePolicy(
+            can_read=lambda p: not p.startswith(".git/"),
+            can_write=lambda p: not matches(p, acc) and p != "SPEC.md" and not p.startswith(".agentic/"),
+            allow_shell=self.config.sandbox.allow_host_shell or self.config.sandbox.kind == "docker",
+        )
+        self._tool_session(
+            state,
+            "game_artist",
+            phase_name,
+            sys_p,
+            user_p,
+            scope,
+            initial_images=frames,
+            enable_view_image=True,
+            image_override=artist_img,
+            max_turns_override=self.config.game_art.max_artist_turns,
+        )
+        self.commit(state, f"Game art {phase_name}")
+
+        def _verify_art_gates() -> tuple[bool, str, dict[str, Any] | None]:
+            ok, fb, _ = self.run_own_gates(include_dev_tests=True)
+            intact = (state.acceptance_hash is None) or (self.workspace.tree_hash(self.acceptance_dir) == state.acceptance_hash)
+            results, cmd = self.run_acceptance() if ok else (None, None)
+            accepted = bool(results and results.total and not results.failing and not results.skipped and cmd and cmd.passed and intact)
+            if not (ok and accepted):
+                if not ok:
+                    return False, fb[-2000:], None
+                fail_details = [
+                    f"{c.id}: {(c.message or '')[-400:]}"
+                    for c in (results.failing if results else [])[:6]
+                ]
+                return False, "Acceptance failed after art pass:\n- " + "\n- ".join(fail_details), None
+
+            baseline_fps = (state.visual_evidence.get("baseline", {}).get("pacing") or {}).get("fps")
+            ev_local = self._capture_art_phase(state, phase_name, baseline_fps=baseline_fps)
+            require_modeled = bool(
+                state.modeled_game_assets
+                and artist_img
+                and self.config.game_art.require_blender_assets
+            )
+            prior_geo = (prior_ev.get("art") or {}).get("geometry") or {}
+            art_errors = game_art_loop.validate_art_checkpoint(
+                ev_local.get("art"),
+                require_modeled=require_modeled,
+                prior_geometry=prior_geo,
+                lock_geometry=(mode == "revision" and require_modeled),
+            )
+            if art_errors:
+                return False, "Art asset contract failed:\n- " + "\n- ".join(art_errors), ev_local
+            return True, "", ev_local
+
+        gates_ok, err_detail, ev = _verify_art_gates()
+        # Give the artist 1 focused in-place repair pass (preserving freshly built Blender .blend models
+        # and sprite sheets!) before rolling back to base_sha.
+        if not gates_ok:
+            repair_sys = (
+                "You are the Lead Game Artist fixing a verification failure on your just-built art pass. "
+                "ALL your Blender `.blend` models, rendered PNG sprite sheets, and `web/` edits are ALREADY in the "
+                "workspace — DO NOT rebuild them from scratch! Fix ONLY the exact test or `game-art.json` failures "
+                "listed below, re-run build + dev_tests + acceptance to confirm green, and call `finish`."
+            )
+            repair_user = (
+                f"Exact failures from `{phase_name}`:\n{err_detail}\n\n"
+                f"Build: `{self.config.commands.build or 'none'}`\n"
+                f"Dev tests: `{self.config.commands.dev_tests or 'none'}`\n"
+                f"Acceptance: `{self.config.commands.acceptance}`\n"
+                "Do NOT edit files under `" + self.acceptance_dir + "/` or `SPEC.md`."
+            )
+            self._tool_session(
+                state,
+                "game_artist",
+                f"{phase_name}-fix",
+                repair_sys,
+                repair_user,
+                scope,
+                enable_view_image=True,
+                image_override=artist_img,
+                max_turns_override=25,
+            )
+            self.commit(state, f"Game art {phase_name} gate fix")
+            gates_ok, err_detail, ev = _verify_art_gates()
+
+        if not gates_ok or ev is None:
+            reason = "art_contract_failed" if err_detail.startswith("Art asset contract failed:") else "gates_failed"
+            self.workspace.reset(base_sha)
+            state.head = base_sha
+            state.counters["rollbacks"] += 1
+            state.art_gate_error = err_detail[-2000:]
+            self.event("game_art_rollback", {"phase": phase_name, "reason": reason, "detail": err_detail[:600]})
+            return prior_phase, None
+
+        state.art_gate_error = ""
+        critique = self._critique_visuals(state, phase_name, prior_phase=prior_phase)
+
+        # Automatic rollback on severe FPS drop or visual regression
+        severe_fps = bool((ev.get("pacing") or {}).get("severe_slowdown"))
+        prior_iou = (prior_ev.get("art") or {}).get("weakest_iou")
+        new_iou = (ev.get("art") or {}).get("weakest_iou")
+        iou_regressed = (
+            mode == "shape_refine"
+            and prior_iou is not None
+            and new_iou is not None
+            and new_iou + 0.02 < prior_iou
+        )
+        if severe_fps or critique.keep == "prior" or iou_regressed:
+            reason = "severe_fps_drop" if severe_fps else ("iou_regressed" if iou_regressed else "critique_kept_prior")
+            prior_sha = prior_ev.get("revision") or base_sha
+            self.workspace.reset(prior_sha)
+            state.head = prior_sha
+            state.counters["rollbacks"] += 1
+            self.event("game_art_rollback", {"phase": phase_name, "reason": reason, "restored_phase": prior_phase})
+            return prior_phase, critique
+
+        return phase_name, critique
+
+    def step_game_baseline(self, state: WorkflowState) -> None:
+        self._capture_art_phase(state, "baseline")
+        self._critique_visuals(state, "baseline")
+        state.shape_phase = "baseline"
+        state.finish_phase = "baseline"
+        if state.modeled_game_assets and self.config.game_art.web_research:
+            state.next_step = "game_art_research"
+        else:
+            state.next_step = "game_visuals"
+
+    def step_game_art_research(self, state: WorkflowState) -> None:
+        state.counters["game_art_research"] = state.counters.get("game_art_research", 0) + 1
+        msgs = prompts.art_research_queries_messages(state.prompt, state.art_subjects)
+        proposed: ArtResearchQueries = self._structured(state, "game_artist", msgs, ArtResearchQueries)
+        records = game_art_loop.research_visual_references(self.dir, proposed.queries, max_images=3)
+        state.art_research = records
+        self.event("game_art_research", {"queries": proposed.queries, "images": len(records)})
+        state.next_step = "game_visuals"
+
+    def step_game_visuals(self, state: WorkflowState) -> None:
+        kept, critique = self._run_art_pass(
+            state,
+            mode="first_pass",
+            phase_name="first-pass",
+            prior_phase="baseline",
+            counter_key="game_visuals",
+        )
+        # Allow 1 automatic retry of first-pass if gates or the mandatory Blender asset contract failed.
+        if critique is None and state.art_gate_error and state.counters.get("game_visuals", 0) < 2:
+            state.next_step = "game_visuals"
+            return
+        state.shape_phase = kept
+        state.finish_phase = kept
+        if state.modeled_game_assets and self.config.game_art.shape_rounds > 0:
+            ev = state.visual_evidence.get(kept, {})
+            weakest_iou = (ev.get("art") or {}).get("weakest_iou")
+            needs_shape = (
+                critique is None
+                or not critique.shape_ready
+                or (weakest_iou is not None and weakest_iou < self.config.game_art.silhouette_iou)
+            )
+            if needs_shape:
+                state.art_retry_notes = critique.summary if critique else ""
+                state.next_step = "game_shape_refine"
+                return
+        if critique is not None and critique.status == "ready" and kept == "first-pass":
+            self._finalize_art_lock(state, kept)
+            state.next_step = "final"
+            return
+        state.art_retry_notes = critique.summary if critique else ""
+        state.next_step = "game_revision"
+
+    def step_game_shape_refine(self, state: WorkflowState) -> None:
+        round_num = state.counters.get("game_shape", 0) + 1
+        phase = "shape-refined" if round_num == 1 else f"shape-refined-{round_num}"
+        prior = state.shape_phase or "first-pass"
+        kept, critique = self._run_art_pass(
+            state,
+            mode="shape_refine",
+            phase_name=phase,
+            prior_phase=prior,
+            counter_key="game_shape",
+        )
+        state.shape_phase = kept
+        state.finish_phase = kept
+        ev = state.visual_evidence.get(kept, {})
+        weakest_iou = (ev.get("art") or {}).get("weakest_iou")
+        needs_more = (
+            critique is None
+            or not critique.shape_ready
+            or (weakest_iou is not None and weakest_iou < self.config.game_art.silhouette_iou)
+        )
+        if needs_more and state.counters.get("game_shape", 0) < self.config.game_art.shape_rounds:
+            state.art_retry_notes = critique.summary if critique else ""
+            state.next_step = "game_shape_refine"
+            return
+        state.art_retry_notes = critique.summary if critique else ""
+        state.next_step = "game_revision"
+
+    def step_game_revision(self, state: WorkflowState) -> None:
+        round_num = state.counters.get("game_revision", 0) + 1
+        phase = "revised" if round_num == 1 else f"revised-{round_num}"
+        prior = state.finish_phase or state.shape_phase or "first-pass"
+        kept, critique = self._run_art_pass(
+            state,
+            mode="revision",
+            phase_name=phase,
+            prior_phase=prior,
+            counter_key="game_revision",
+        )
+        state.finish_phase = kept
+        needs_more = critique is None or critique.status != "ready"
+        if needs_more and state.counters.get("game_revision", 0) < self.config.game_art.finish_rounds:
+            state.art_retry_notes = critique.summary if critique else ""
+            state.next_step = "game_revision"
+            return
+        self._finalize_art_lock(state, kept)
+        state.next_step = "final"
+
+    def _finalize_art_lock(self, state: WorkflowState, selected_phase: str) -> None:
+        state.selected_art_phase = selected_phase
+        art_record = (state.visual_evidence.get(selected_phase) or {}).get("art")
+        if game_art_loop.write_art_lock(self.workspace.path, art_record):
+            self.commit(state, f"Pin approved game art ({selected_phase})")
 
     def step_fix(self, state: WorkflowState) -> None:
         state.counters["fix"] += 1
@@ -1168,6 +1587,20 @@ class WorkflowRun:
                 if state.planner_documentation
                 else None
             ),
+            "game_art": (
+                {
+                    "enabled": self.config.game_art.enabled,
+                    "is_game": state.is_game,
+                    "modeled_game_assets": state.modeled_game_assets,
+                    "selected_art_phase": state.selected_art_phase,
+                    "phases_captured": list(state.visual_evidence.keys()),
+                    "researched_references": len(state.art_research),
+                    "final_fps": ((state.visual_evidence.get(state.selected_art_phase or "") or {}).get("pacing") or {}).get("fps"),
+                    "final_weakest_iou": ((state.visual_evidence.get(state.selected_art_phase or "") or {}).get("art") or {}).get("weakest_iou"),
+                }
+                if state.is_game or state.visual_evidence
+                else None
+            ),
             "final_commit": self.workspace.head(),
         }
         state.report = report
@@ -1192,6 +1625,12 @@ def render_report(report: dict[str, Any]) -> str:
             f"{h['failing_count']}{'(rollback)' if h['rolled_back'] else ''}" for h in report["failure_history"]
         )
         lines.append(f"- **Acceptance failures:** {curve}")
+    if report.get("game_art"):
+        ga = report["game_art"]
+        lines.append(
+            f"- **Game art:** selected=`{ga.get('selected_art_phase')}` · modeled={ga.get('modeled_game_assets')} "
+            f"· phases={ga.get('phases_captured')} · fps={ga.get('final_fps')} · iou={ga.get('final_weakest_iou')}"
+        )
     if report.get("gates"):
         lines += ["", "## Final gates", "", "| Gate | Passed | Detail |", "| --- | --- | --- |"]
         for name, gate in report["gates"].items():

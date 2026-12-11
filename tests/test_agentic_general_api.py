@@ -196,7 +196,7 @@ class AgenticGeneralApiTests(unittest.TestCase):
             base = load_config(Path(__file__).resolve().parents[1] / "agentic_build_v2" / "examples" / "two-model-python.config.json")
             bound = with_general_lineup(base, pin_path)
             self.assertEqual((bound.roles.verifier, bound.roles.builder, bound.roles.phase3), ("hyperqwen", "seal2", "seal2"))
-            self.assertEqual(bound.models["hyperqwen"].thinking_token_budget, 4096)
+            self.assertEqual(bound.models["hyperqwen"].thinking_token_budget, 8192)
 
             req_path = root / "request.json"
             req_path.write_text(json.dumps({"mode": "build", "prompt": "Build a CLI"}), encoding="utf-8")

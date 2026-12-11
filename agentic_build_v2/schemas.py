@@ -44,13 +44,17 @@ class PlannerDocQueries(StrictSchema):
 
 
 class PlanAndContract(StrictSchema):
-    """Planner output: concise spec plus executable interface stubs."""
-    goal: str = Field(min_length=1, max_length=2000)
-    stack_and_constraints: str = Field(min_length=1, max_length=2000)
-    public_interface: str = Field(min_length=1, max_length=8000)
-    acceptance_criteria: list[AcceptanceCriterion] = Field(min_length=1, max_length=30)
+    """Planner output: complete spec plus executable interface stubs."""
+    goal: str = Field(min_length=1, max_length=4000)
+    stack_and_constraints: str = Field(min_length=1, max_length=4000)
+    public_interface: str = Field(min_length=1, max_length=16000)
+    acceptance_criteria: list[AcceptanceCriterion] = Field(min_length=1, max_length=18)
     contract_files: list[FileEntry] = Field(default_factory=list, max_length=30)
     non_goals: list[str] = Field(default_factory=list, max_length=20)
+    is_game: bool = False
+    modeled_game_assets: bool = False
+    art_subjects: list[str] = Field(default_factory=list, max_length=12)
+    svg_mockup: str | None = Field(default=None, max_length=120_000)
 
     def render_spec_md(self) -> str:
         lines = [
@@ -71,6 +75,22 @@ class PlanAndContract(StrictSchema):
             "## 5. Acceptance criteria",
             *(f"- **{c.id}**: {c.description} *(Observable: {c.observable_check})*" for c in self.acceptance_criteria),
             "",
+        ]
+        if self.art_subjects:
+            lines += [
+                "## 5b. Visual art subjects (`game-art.json`)",
+                *(f"- `{s}`" for s in self.art_subjects),
+                "",
+            ]
+        if self.svg_mockup and self.svg_mockup.strip():
+            lines += [
+                "## 5c. Planning mockup",
+                "```svg",
+                self.svg_mockup.strip(),
+                "```",
+                "",
+            ]
+        lines += [
             "## 6. Non-goals",
             *(f"- {item}" for item in (self.non_goals or ["None specified."])),
             "",
@@ -89,6 +109,36 @@ class PlanIssue(StrictSchema):
 class PlanCheckResult(StrictSchema):
     approved: bool
     issues: list[PlanIssue] = Field(default_factory=list, max_length=30)
+    is_game: bool = False
+    modeled_game_assets: bool = False
+    browser_replay: dict[str, Any] | None = None
+
+
+class ArtResearchQueries(StrictSchema):
+    """Public reference image search queries for modeled game subjects."""
+    queries: list[str] = Field(default_factory=list, max_length=4)
+
+    @field_validator("queries")
+    @classmethod
+    def _bounded_art_queries(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for q in value:
+            text = q.strip()
+            if not text or len(text) > 300:
+                continue
+            if text not in cleaned:
+                cleaned.append(text)
+        return cleaned
+
+
+class VisualCritiqueResult(StrictSchema):
+    """Structured multimodal visual critique comparing rendered gameplay frames against references."""
+    keep: Literal["candidate", "prior"] = "candidate"
+    status: Literal["ready", "refine"] = "refine"
+    shape_ready: bool = True
+    summary: str = Field(min_length=1, max_length=3000)
+    priorities: list[str] = Field(default_factory=list, max_length=6)
+    visual_issues: list[str] = Field(default_factory=list, max_length=12)
 
 
 class TestBatchOutput(StrictSchema):
@@ -202,10 +252,28 @@ class WorkflowState(BaseModel):
     open_findings: list[dict[str, Any]] = Field(default_factory=list)
     minor_findings: list[dict[str, Any]] = Field(default_factory=list)
 
+    # Phase 4: Visual / Game-Art Refinement state
+    is_game: bool = False
+    modeled_game_assets: bool = False
+    art_subjects: list[str] = Field(default_factory=list)
+    browser_replay: dict[str, Any] | None = None
+    replay_corrected: bool = False
+    planning_mockup_image: dict[str, Any] | None = None
+    reference_images: list[dict[str, Any]] = Field(default_factory=list)
+    art_research: list[dict[str, Any]] = Field(default_factory=list)
+    visual_evidence: dict[str, Any] = Field(default_factory=dict)
+    shape_phase: str | None = None
+    finish_phase: str | None = None
+    selected_art_phase: str | None = None
+    art_retry_notes: str = ""
+    art_gate_error: str = ""
+    vision_verified: bool = False
+
     # Telemetry & plugin state
     counters: dict[str, int] = Field(default_factory=lambda: {
         "plan": 0, "tester_attempts": 0, "implement": 0, "repair": 0,
         "diagnose": 0, "arbitrate": 0, "review": 0, "fix": 0, "rollbacks": 0,
+        "game_art_research": 0, "game_visuals": 0, "game_shape": 0, "game_revision": 0,
     })
     gpu_swaps: int = 0
     active_model: str | None = None

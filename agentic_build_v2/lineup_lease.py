@@ -39,7 +39,7 @@ def with_general_lineup(config: Config, pin_path: str | Path) -> Config:
     def _profile_for(alias: str, arm: dict[str, Any]) -> ModelProfile:
         ctx = int(arm["context"])
         out_tokens = 24576 if alias in {"hyperqwen", "hyperinkling"} else min(32768, ctx // 2)
-        thinking = 4096 if alias in {"hyperqwen", "hyperinkling"} else min(16384, out_tokens // 2)
+        thinking = 8192 if alias == "hyperqwen" else (4096 if alias == "hyperinkling" else min(16384, out_tokens // 2))
         return ModelProfile(
             kind="openai",
             model=arm["model"],
@@ -68,7 +68,7 @@ def with_general_lineup(config: Config, pin_path: str | Path) -> Config:
         DEFAULT_GENERAL_PHASE3 if DEFAULT_GENERAL_PHASE3 in raw_models else builder
     )
     role_updates: dict[str, str | None] = {"verifier": verifier, "builder": builder, "phase3": phase3}
-    for subrole in ("planner", "plan_checker", "tester", "arbiter", "reviewer", "implementer", "repairer", "fixer"):
+    for subrole in ("planner", "plan_checker", "tester", "arbiter", "reviewer", "implementer", "repairer", "fixer", "game_artist", "visual_critic"):
         val = existing_roles.get(subrole)
         role_updates[subrole] = val if val in raw_models else None
 
@@ -185,7 +185,8 @@ class GeneralLineupLease:
         profile = self.config.models[model_name]
         bridge.sample_effort = profile.reasoning_effort or arm.get("reasoning")
         if hasattr(bridge, "turn_profile"):
-            self._turn_stack.enter_context(bridge.turn_profile(f"v2_{state.next_step}", "medium"))
+            stage_name = "agentic_game_artist" if state.next_step.startswith("game_") else f"v2_{state.next_step}"
+            self._turn_stack.enter_context(bridge.turn_profile(stage_name, "medium"))
         if model_name in {"hyperqwen", "hyperinkling"} and profile.thinking_token_budget:
             self._turn_stack.enter_context(_thinking_budget_hook(bridge, profile.thinking_token_budget))
 
@@ -202,6 +203,28 @@ class GeneralLineupLease:
             model_id=arm["model"],
             api_key=getattr(bridge, "api_key", None),
         )
+
+    def has_vision(self, model_name: str) -> bool:
+        pair = self._owners.get(model_name)
+        if not pair:
+            return False
+        owner, _ = pair
+        return bool(getattr(owner, "vision_enabled", False))
+
+    def verify_vision(self, model_name: str, frames: list[tuple[str, bytes]], timeout: int = 90) -> dict[str, Any] | None:
+        pair = self._owners.get(model_name)
+        if not pair or not frames:
+            return None
+        owner, _ = pair
+        if not getattr(owner, "vision_enabled", False):
+            return None
+        from agentic_build.artist_vision import verify
+        bridge = owner.bridge
+        # acquire() has already entered bridge.turn_profile("agentic_game_artist", ...) for game_* steps;
+        # never nest turn_profile() on the bridge (native_transport forbids nested profiles).
+        receipt = verify(bridge, frames, timeout)
+        self.log("artist_vision_check", {"model": model_name, **receipt})
+        return receipt
 
     def close(self) -> None:
         self._cancel.set()

@@ -9,6 +9,8 @@ Key properties:
 """
 from __future__ import annotations
 
+import base64
+import io
 import json
 import re
 from dataclasses import dataclass, field
@@ -171,8 +173,71 @@ def _safe_resolve(workspace: Path, rel: str) -> Path:
     return target
 
 
+VIEW_IMAGE_TOOL_DEF: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "view_image",
+        "description": "Inspect a rendered PNG/JPG/WebP image in the workspace visually (attached as an image in the next turn).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Workspace-relative path to the PNG/JPG/WebP image."},
+            },
+            "required": ["path"],
+        },
+    },
+}
+
+
+def _encode_image_data_url(raw: bytes, max_size: tuple[int, int] = (1024, 768)) -> tuple[str, int, int]:
+    """Normalize an image to bounded PNG and return (data_url, width, height)."""
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(raw)) as img:
+            rgb = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+            rgb.thumbnail(max_size, Image.Resampling.LANCZOS)
+            w, h = rgb.size
+            buf = io.BytesIO()
+            rgb.save(buf, format="PNG", optimize=True)
+            payload = buf.getvalue()
+    except Exception:
+        w, h = 0, 0
+        payload = raw
+    return "data:image/png;base64," + base64.b64encode(payload).decode("ascii"), w, h
+
+
+def _strip_images_for_log(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Strip inline base64 image payloads when serializing transcripts or compaction inputs."""
+    cleaned: list[dict[str, Any]] = []
+    for msg in messages:
+        content = msg.get("content")
+        if isinstance(content, list):
+            parts = []
+            for p in content:
+                if isinstance(p, dict) and p.get("type") == "image_url":
+                    url = str((p.get("image_url") or {}).get("url") or "")
+                    parts.append({"type": "image_url", "image_url": {"url": f"<omitted {len(url)} chars>"}})
+                else:
+                    parts.append(p)
+            cleaned.append({**msg, "content": parts})
+        else:
+            cleaned.append(msg)
+    return cleaned
+
+
 def _estimate_tokens(messages: list[dict[str, Any]]) -> int:
-    return sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) // 3
+    total = 0
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list):
+            for p in content:
+                if isinstance(p, dict) and p.get("type") == "image_url":
+                    total += 1200
+                else:
+                    total += len(json.dumps(p, ensure_ascii=False)) // 3
+        else:
+            total += len(json.dumps(m, ensure_ascii=False)) // 3
+    return total
 
 
 def run_tool_loop(
@@ -194,13 +259,26 @@ def run_tool_loop(
     max_output_chars: int = 8000,
     compaction_ratio: float = 0.75,
     transcript_path: Path | None = None,
+    initial_images: list[tuple[str, bytes]] | None = None,
+    enable_view_image: bool = False,
 ) -> ToolLoopResult:
     """Execute a bounded, scope-enforced coding loop with host-controlled auto-compaction."""
     tools = [t for t in TOOL_DEFINITIONS if scope.allow_shell or t["function"]["name"] != "run_command"]
+    if enable_view_image:
+        tools.append(VIEW_IMAGE_TOOL_DEF)
+    if initial_images:
+        user_content: Any = [{"type": "text", "text": user_prompt}]
+        for label, raw in initial_images[:6]:
+            data_url, _, _ = _encode_image_data_url(raw)
+            user_content.append({"type": "text", "text": f"[Image: {label}]"})
+            user_content.append({"type": "image_url", "image_url": {"url": data_url}})
+    else:
+        user_content = user_prompt
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_prompt},
+        {"role": "user", "content": user_content},
     ]
+    pending_viewed_images: list[tuple[str, str]] = []
     tool_events: list[dict[str, Any]] = []
     modified: set[str] = set()
     recent_signatures: list[str] = []
@@ -246,10 +324,15 @@ def run_tool_loop(
                     return f"ERROR: file not found: {rel}", None
                 lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
                 start = max(1, int(args.get("start_line") or 1))
-                end = min(len(lines), int(args.get("end_line") or (start + 250)))
+                end = min(len(lines), int(args.get("end_line") or (start + 600)))
                 numbered = [f"{i}: {lines[i - 1]}" for i in range(start, end + 1)]
                 header = f"File: {rel} (lines {start}-{end} of {len(lines)})\n"
-                return _truncate(header + "\n".join(numbered)), None
+                text = header + "\n".join(numbered)
+                file_limit = max(max_output_chars, 28000)
+                if len(text) > file_limit:
+                    half = file_limit // 2
+                    text = text[:half] + f"\n... [truncated {len(text) - file_limit} chars] ...\n" + text[-half:]
+                return text, None
 
             if name == "search_text":
                 pattern = args.get("pattern", "")
@@ -324,6 +407,21 @@ def run_tool_loop(
                 code, output = run_cmd(command)
                 return _truncate(f"exit_code={code}\n{output}"), None
 
+            if name == "view_image":
+                if not enable_view_image:
+                    return "PERMISSION DENIED: view_image is not enabled for this step.", None
+                rel = normalize_relpath(args.get("path", ""))
+                if not scope.can_read(rel):
+                    return f"PERMISSION DENIED: reading {rel!r} is outside your allowed read scope.", None
+                path = _safe_resolve(workspace, rel)
+                if not path.is_file():
+                    return f"ERROR: image file not found: {rel}", None
+                if path.stat().st_size > 8_000_000:
+                    return f"ERROR: image exceeds 8 MB: {rel}", None
+                data_url, w, h = _encode_image_data_url(path.read_bytes())
+                pending_viewed_images.append((rel, data_url))
+                return f"OK: loaded image {rel} ({w}x{h}); inspect the attached image below.", None
+
             if name == "finish":
                 summary_text = str(args.get("summary") or "").strip() or "Completed."
                 raw_disputes = args.get("disputes") or []
@@ -340,7 +438,7 @@ def run_tool_loop(
         if transcript_path is None:
             return
         transcript_path.parent.mkdir(parents=True, exist_ok=True)
-        transcript_path.write_text(json.dumps(messages, indent=2, ensure_ascii=False), encoding="utf-8")
+        transcript_path.write_text(json.dumps(_strip_images_for_log(messages), indent=2, ensure_ascii=False), encoding="utf-8")
 
     def _maybe_compact() -> None:
         nonlocal messages, compactions
@@ -371,7 +469,7 @@ def run_tool_loop(
                 "content": (
                     f"Modified files so far: {sorted(modified)}\n"
                     f"Conversation middle to compact ({len(middle)} messages):\n"
-                    + json.dumps(middle, ensure_ascii=False)[:24_000]
+                    + json.dumps(_strip_images_for_log(middle), ensure_ascii=False)[:24_000]
                 ),
             },
         ]
@@ -464,6 +562,39 @@ def run_tool_loop(
                         ok=True, summary=finished, turns=turn, compactions=compactions, reason="finish_tool",
                         tool_events=tool_events, files_modified=sorted(modified),
                     )
+
+            if pending_viewed_images:
+                # Keep total multimodal images well below backend caps (e.g. Seppia's 16-image limit)
+                # by pruning older view_image turns down to the 2 most recent before adding the new one.
+                view_turn_indices = [
+                    idx
+                    for idx, m in enumerate(messages)
+                    if idx > 1
+                    and m.get("role") == "user"
+                    and isinstance(m.get("content"), list)
+                    and any(
+                        isinstance(p, dict)
+                        and p.get("type") == "text"
+                        and str(p.get("text") or "").startswith("[Viewed workspace image:")
+                        for p in m["content"]
+                    )
+                ]
+                for old_idx in view_turn_indices[:-2]:
+                    old_labels = [
+                        str(p.get("text"))
+                        for p in messages[old_idx]["content"]
+                        if isinstance(p, dict) and p.get("type") == "text"
+                    ]
+                    messages[old_idx] = {
+                        "role": "user",
+                        "content": " ".join(old_labels) + " (earlier preview pruned from context to stay within image budget)",
+                    }
+                img_parts: list[dict[str, Any]] = []
+                for rel, data_url in pending_viewed_images[:2]:
+                    img_parts.append({"type": "text", "text": f"[Viewed workspace image: {rel}]"})
+                    img_parts.append({"type": "image_url", "image_url": {"url": data_url}})
+                pending_viewed_images.clear()
+                messages.append({"role": "user", "content": img_parts})
 
             remaining = max_turns - turn
             if max_turns >= 10 and remaining == 5:

@@ -1004,6 +1004,258 @@ class TestAgenticBuildV2(unittest.TestCase):
         self.assertEqual(len(removed), 1)
         self.assertTrue(removed[0].startswith("v2-sandbox-"))
 
+    def test_tool_loop_view_image_attaches_multimodal_and_strips_transcript(self):
+        """view_image attaches a workspace PNG as an OpenAI image_url part and strips base64 from transcript JSON."""
+        import io
+        from PIL import Image
+        from agentic_build_v2.tool_loop import ScopePolicy, run_tool_loop
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "ws"
+            ws.mkdir()
+            buf = io.BytesIO()
+            Image.new("RGB", (64, 48), (20, 120, 220)).save(buf, format="PNG")
+            png_bytes = buf.getvalue()
+            (ws / "preview.png").write_bytes(png_bytes)
+            transcript = Path(tmp) / "t.json"
+            seen_image_urls: list[int] = []
+
+            def handler(messages, turn):
+                img_count = sum(
+                    1
+                    for m in messages
+                    if isinstance(m.get("content"), list)
+                    for p in m["content"]
+                    if isinstance(p, dict) and p.get("type") == "image_url"
+                )
+                seen_image_urls.append(img_count)
+                if turn == 0:
+                    return ChatResponse(tool_calls=[ToolCall(id="1", name="view_image", arguments={"path": "preview.png"})])
+                return ChatResponse(tool_calls=[ToolCall(id="2", name="finish", arguments={"summary": "Inspected image."})])
+
+            llm = ScriptedLLMClient(tool_handlers={"game_artist": handler})
+            profile = ModelProfile(kind="scripted", model="fake", context=32768, output_tokens=4096, thinking_token_budget=2048)
+            res = run_tool_loop(
+                llm=llm, role="game_artist", model_name="builder_m", base_url="http://127.0.0.1:1/v1",
+                model_id="fake", api_key=None, profile=profile, workspace=ws,
+                scope=ScopePolicy(can_read=lambda _: True, can_write=lambda _: True, allow_shell=False),
+                system_prompt="Artist", user_prompt="Check preview", run_cmd=lambda _: (0, ""),
+                transcript_path=transcript, initial_images=[("baseline", png_bytes)], enable_view_image=True,
+            )
+            self.assertTrue(res.ok)
+            # Turn 0 sees initial_images (1); Turn 1 sees initial_images + view_image (2)
+            self.assertEqual(seen_image_urls, [1, 2])
+            saved = transcript.read_text(encoding="utf-8")
+            self.assertIn("<omitted ", saved)
+            self.assertNotIn("data:image/png;base64,", saved)
+
+    def test_phase4_game_art_refinement_zero_extra_gpu_swaps_and_rollback(self):
+        """Phase 4 runs baseline -> research -> visuals -> shape -> revision on warm phase3 with 0 extra swaps."""
+        import io
+        from unittest import mock
+        from PIL import Image
+        from agentic_build_v2 import game_art_loop
+        from agentic_build_v2.config import GameArtConfig
+        from agentic_build_v2.schemas import ArtResearchQueries, VisualCritiqueResult
+
+        base_cfg = _make_config()
+        cfg = base_cfg.model_copy(update={
+            "plugin": "browser",
+            "tier": "interactive",
+            "roles": TwoModelRoles(verifier="verifier_m", builder="builder_m", phase3="builder_m"),
+            "commands": Commands(
+                build=None,
+                dev_tests=None,
+                acceptance="{python} .agentic/tools/junit_unittest.py tests/acceptance {junit}",
+                lint=[],
+                acceptance_dir="tests/acceptance",
+            ),
+            "game_art": GameArtConfig(
+                enabled=True, web_research=True, use_blender=False, shape_rounds=1, finish_rounds=2,
+            ),
+        })
+
+        buf = io.BytesIO()
+        Image.new("RGB", (128, 96), (12, 24, 48)).save(buf, format="PNG")
+        tiny_png = buf.getvalue()
+
+        def fake_capture(run_dir, workspace, runner, phase, replay, **kwargs):
+            rec = game_art_loop.retain_png(run_dir, phase, "frame-1.png", "Opening", tiny_png)
+            art_assets = {"galaxy": {"file": "web/assets/galaxy.png", "sha256": "a" * 64, "drawn": True, "loaded": True}} if (workspace / "web/assets/galaxy.png").is_file() else {}
+            return {
+                "phase": phase,
+                "images": [rec],
+                "pacing": {"fps": 60.0, "frames": 240, "elapsed_ms": 4000.0, "p95_frame_ms": 17.0, "severe_slowdown": False},
+                "art": {"assets": art_assets, "geometry": {}, "studies": [], "fit": {}, "weakest_iou": None},
+            }
+
+        def fake_research(run_dir, queries, **kwargs):
+            rec = game_art_loop.retain_png(run_dir, "research", "reference-1.png", "Galaxy ref", tiny_png)
+            rec["source"] = "https://commons.wikimedia.org/wiki/File:example.png"
+            return [rec]
+
+        critique_calls: list[str] = []
+
+        def critic_handler(ctx):
+            critique_calls.append("called")
+            n = len(critique_calls)
+            if n == 1:  # baseline
+                return VisualCritiqueResult(keep="candidate", status="refine", shape_ready=False, summary="Improve silhouettes", priorities=["Add galaxy saucer"])
+            if n == 2:  # first-pass -> request shape_refine
+                return VisualCritiqueResult(keep="candidate", status="refine", shape_ready=False, summary="Refine vorcha shape", priorities=["Fix wings"])
+            if n == 3:  # shape-refined -> shape ready, move to revision
+                return VisualCritiqueResult(keep="candidate", status="refine", shape_ready=True, summary="Shape good; polish HUD", priorities=["Polish HUD"])
+            return VisualCritiqueResult(keep="candidate", status="ready", shape_ready=True, summary="Visuals ready!", priorities=[])
+
+        def planner_handler(_):
+            return PlanAndContract(
+                goal="Starship duel.",
+                stack_and_constraints="HTML/JS",
+                public_interface="web/index.html + web/app.js",
+                acceptance_criteria=[AcceptanceCriterion(id="AC-1", description="Ship works", observable_check="ok")],
+                contract_files=[
+                    FileEntry(path="web/index.html", content="<canvas id='c'></canvas>"),
+                    FileEntry(path="web/app.js", content="// stub\n"),
+                ],
+                is_game=True,
+                modeled_game_assets=True,
+                art_subjects=["galaxy", "vorcha"],
+            )
+
+        def tester_handler(_):
+            return TestBatchOutput(
+                covered_criteria=["AC-1"],
+                files=[FileEntry(
+                    path="tests/acceptance/test_game.py",
+                    content=(
+                        "from pathlib import Path\nimport unittest\n"
+                        "class T(unittest.TestCase):\n"
+                        "    def test_ac_1(self):\n"
+                        "        '''AC-1'''\n"
+                        "        self.assertIn('READY', Path('web/app.js').read_text(encoding='utf-8'))\n"
+                    ),
+                )],
+            )
+
+        def impl_handler(_m, turn):
+            if turn == 0:
+                return ChatResponse(tool_calls=[
+                    ToolCall(id="1", name="write_file", arguments={"path": "web/app.js", "content": "// READY v1\n"}),
+                ])
+            return ChatResponse(tool_calls=[ToolCall(id="2", name="finish", arguments={"summary": "Done"})])
+
+        artist_pass = {"n": 0}
+
+        def artist_handler(_m, turn):
+            if turn % 2 == 0:
+                artist_pass["n"] += 1
+                # On pass 3 (first revision) and its in-place gate fix (pass 4), keep acceptance broken
+                # to verify automatic rollback safety net + recovery on pass 5 (`revised-2`)!
+                if artist_pass["n"] in {3, 4}:
+                    return ChatResponse(tool_calls=[
+                        ToolCall(id="a1", name="write_file", arguments={"path": "web/app.js", "content": "// BROKEN\n"}),
+                    ])
+                return ChatResponse(tool_calls=[
+                    ToolCall(id="a1", name="write_file", arguments={"path": "web/app.js", "content": f"// READY art-pass-{artist_pass['n']}\n"}),
+                    ToolCall(id="a2", name="write_file", arguments={"path": "web/assets/galaxy.png", "content": "png"}),
+                ])
+            return ChatResponse(tool_calls=[ToolCall(id="a3", name="finish", arguments={"summary": f"Art pass {artist_pass['n']}"})])
+
+        llm = ScriptedLLMClient(
+            structured_handlers={
+                "planner": planner_handler,
+                "plan_checker": lambda _: PlanCheckResult(approved=True, is_game=True, modeled_game_assets=True),
+                "tester": tester_handler,
+                "reviewer": lambda _: ReviewOutput(findings=[]),
+                "game_artist": lambda _: ArtResearchQueries(queries=["Galaxy class starship"]),
+                "visual_critic": critic_handler,
+            },
+            tool_handlers={"implementer": impl_handler, "game_artist": artist_handler},
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(game_art_loop, "capture_gameplay", side_effect=fake_capture),
+            mock.patch.object(game_art_loop, "research_visual_references", side_effect=fake_research),
+        ):
+            run = WorkflowRun.create(Path(tmp) / "run", cfg, "Create an isometric starship game", llm=llm)
+            state = run.execute()
+            self.assertEqual(state.status, "completed", f"error={state.error} stop={state.stop_reason}")
+            # Only ONE GPU swap for the ENTIRE 4-phase run (verifier_m -> builder_m)!
+            self.assertEqual(state.gpu_swaps, 1)
+            self.assertEqual(state.counters["game_art_research"], 1)
+            self.assertEqual(state.counters["game_visuals"], 1)
+            self.assertEqual(state.counters["game_shape"], 1)
+            self.assertEqual(state.counters["game_revision"], 2)  # 1 rolled back on broken acceptance + 1 succeeded!
+            self.assertEqual(state.counters["rollbacks"], 1)
+            self.assertEqual(state.selected_art_phase, "revised-2")
+            self.assertTrue((run.workspace.path / "game-art.lock.json").is_file())
+            self.assertIn("READY art-pass-5", (run.workspace.path / "web/app.js").read_text(encoding="utf-8"))
+
+    def test_red_check_allows_browser_stub_undefined_property_typeerror(self):
+        from agentic_build import junit as v1_junit
+        from agentic_build_v2.red_check import classify_red_failure
+
+        # Reading window.game.state against a 1-line placeholder stub is a legitimate red-check failure
+        stub_case = v1_junit.Case(
+            id="test_ac_1",
+            status="fail",
+            message="AssertionError: Playwright check failed: TypeError: Cannot read properties of undefined (reading 'state')",
+        )
+        self.assertIsNone(classify_red_failure(stub_case))
+
+        # Real Python TypeError or JS is-not-a-function bugs in test code are still caught!
+        py_bug = v1_junit.Case(
+            id="test_ac_2",
+            status="error",
+            message="TypeError: run_playwright_script() got an unexpected keyword argument 'bad_arg'",
+        )
+        self.assertIsNotNone(classify_red_failure(py_bug))
+
+        js_bug = v1_junit.Case(
+            id="test_ac_3",
+            status="fail",
+            message="TypeError: page.clock.advance is not a function",
+        )
+        self.assertIsNotNone(classify_red_failure(js_bug))
+
+    def test_validate_art_checkpoint_enforces_blender_assets_and_locked_geometry(self):
+        from agentic_build_v2.game_art_loop import validate_art_checkpoint
+
+        # Empty 2D-only fallback is rejected when modeled Blender assets are required
+        errs = validate_art_checkpoint({"assets": {}, "geometry": {}, "studies": []}, require_modeled=True)
+        self.assertEqual(len(errs), 3)
+
+        # Undrawn sprite or missing .blend geometry is rejected
+        undrawn = validate_art_checkpoint(
+            {
+                "assets": {"galaxy": {"file": "web/assets/galaxy-sheet.png", "sha256": "a" * 64, "drawn": False}},
+                "geometry": {"galaxy": "b" * 64},
+                "studies": [{"path": "visual-evidence/first-pass/study-1.png", "label": "Galaxy"}],
+            },
+            require_modeled=True,
+        )
+        self.assertEqual(len(undrawn), 1)
+        self.assertIn("NOT drawn", undrawn[0])
+
+        # Valid drawn sprites + Blender geometry + study passes
+        valid_rec = {
+            "assets": {"galaxy": {"file": "web/assets/galaxy-sheet.png", "sha256": "a" * 64, "drawn": True}},
+            "geometry": {"galaxy": "b" * 64},
+            "studies": [{"path": "visual-evidence/first-pass/study-1.png", "label": "Galaxy"}],
+        }
+        self.assertEqual(validate_art_checkpoint(valid_rec, require_modeled=True), [])
+
+        # Revision pass altering locked .blend geometry is rejected
+        changed_geo = {**valid_rec, "geometry": {"galaxy": "c" * 64}}
+        lock_errs = validate_art_checkpoint(
+            changed_geo,
+            require_modeled=True,
+            prior_geometry={"galaxy": "b" * 64},
+            lock_geometry=True,
+        )
+        self.assertEqual(len(lock_errs), 1)
+        self.assertIn("modified approved", lock_errs[0])
+
 
 if __name__ == "__main__":
     unittest.main()

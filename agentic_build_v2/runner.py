@@ -34,7 +34,15 @@ class LocalRunner:
     """Runs commands locally for tests and trusted local development."""
     python = f'"{sys.executable}"'
 
-    def run(self, command: str, cwd: Path, timeout: int, *, mask_paths: list[str] | None = None) -> CommandResult:
+    def run(
+        self,
+        command: str,
+        cwd: Path,
+        timeout: int,
+        *,
+        mask_paths: list[str] | None = None,
+        image_override: str | None = None,
+    ) -> CommandResult:
         expanded = expand(command, python=self.python)
         try:
             done = subprocess.run(
@@ -62,6 +70,7 @@ class DockerRunner:
         *,
         mask_paths: list[str] | None = None,
         container_name: str | None = None,
+        image_override: str | None = None,
     ) -> list[str]:
         root = Path(cwd).resolve()
         mounts = [f"--volume={root}:/work"]
@@ -81,7 +90,7 @@ class DockerRunner:
             *mounts,
             "--workdir=/work",
             "--entrypoint=sh",
-            self.sandbox.image,
+            image_override or self.sandbox.image,
             "-c",
             expand(command, python=self.python),
         ]
@@ -105,9 +114,19 @@ class DockerRunner:
             raise RuntimeError(f"Could not inspect sandbox image: {res.output[-500:]}")
         return [line.strip() for line in res.output.splitlines() if line.strip() in paths]
 
-    def run(self, command: str, cwd: Path, timeout: int, *, mask_paths: list[str] | None = None) -> CommandResult:
+    def run(
+        self,
+        command: str,
+        cwd: Path,
+        timeout: int,
+        *,
+        mask_paths: list[str] | None = None,
+        image_override: str | None = None,
+    ) -> CommandResult:
         container_name = f"v2-sandbox-{uuid.uuid4().hex[:12]}"
-        argv = self.argv(command, cwd, mask_paths=mask_paths, container_name=container_name)
+        argv = self.argv(
+            command, cwd, mask_paths=mask_paths, container_name=container_name, image_override=image_override,
+        )
         try:
             done = subprocess.run(
                 argv, capture_output=True, timeout=timeout, text=True, encoding="utf-8", errors="replace",
@@ -119,6 +138,40 @@ class DockerRunner:
             self._force_remove(container_name)
             raise
         return CommandResult(command, done.returncode, (done.stdout + done.stderr)[-OUTPUT_TAIL:])
+
+
+def resolve_artist_image(base_image: str | None, configured: str | None = None) -> str | None:
+    """Resolve a Blender-equipped Docker image built on top of `base_image`, or return None if unavailable."""
+    if configured:
+        return configured
+    if not base_image:
+        return None
+    try:
+        done = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", base_image],
+            capture_output=True, text=True, timeout=15, encoding="utf-8", errors="replace",
+        )
+        if done.returncode != 0:
+            return None
+        image_id = done.stdout.strip().split(":")[-1]
+        tag = f"agentic-game-art:{image_id[:24]}-v1"
+        exists = subprocess.run(
+            ["docker", "image", "inspect", tag],
+            capture_output=True, text=True, timeout=15, encoding="utf-8", errors="replace",
+        )
+        if exists.returncode == 0:
+            return tag
+        dockerfile_dir = Path(__file__).resolve().parents[1] / "agentic_build" / "tools" / "game_artist"
+        if dockerfile_dir.is_dir():
+            built = subprocess.run(
+                ["docker", "build", "--quiet", "--build-arg", f"GAME_BASE={base_image}", "-t", tag, str(dockerfile_dir)],
+                capture_output=True, text=True, timeout=900, encoding="utf-8", errors="replace",
+            )
+            if built.returncode == 0:
+                return tag
+    except Exception:
+        return None
+    return None
 
 
 def make_runner(sandbox: Sandbox) -> LocalRunner | DockerRunner:

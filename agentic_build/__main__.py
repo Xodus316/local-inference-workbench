@@ -10,7 +10,7 @@ from .workflow import Run
 
 def _should_use_v2(argv: list[str] | None) -> bool:
     tokens = list(sys.argv[1:] if argv is None else argv)
-    if "--legacy-v1" in tokens or "--visual-reference" in tokens:
+    if "--legacy-v1" in tokens:
         return False
     probe = argparse.ArgumentParser(add_help=False)
     probe.add_argument("action", nargs="?")
