@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -1066,7 +1067,7 @@ class TestAgenticBuildV2(unittest.TestCase):
         from PIL import Image
         from agentic_build_v2 import game_art_loop
         from agentic_build_v2.config import GameArtConfig
-        from agentic_build_v2.schemas import ArtResearchQueries, VisualCritiqueResult
+        from agentic_build_v2.schemas import ArtResearchQueries, GameplayAssessment, QualityVerdict, VisualCritiqueResult
 
         base_cfg = _make_config(planner_research_enabled=True)
         cfg = base_cfg.model_copy(update={
@@ -1091,7 +1092,10 @@ class TestAgenticBuildV2(unittest.TestCase):
 
         def fake_capture(run_dir, workspace, runner, phase, replay, **kwargs):
             rec = game_art_loop.retain_png(run_dir, phase, "frame-1.png", "Opening", tiny_png)
-            art_assets = {"galaxy": {"file": "web/assets/galaxy.png", "sha256": "a" * 64, "drawn": True, "loaded": True}} if (workspace / "web/assets/galaxy.png").is_file() else {}
+            art_assets = {
+                name: {"file": f"web/assets/{name}.png", "sha256": "a" * 64, "drawn": True, "loaded": True}
+                for name in ("galaxy", "vorcha") if (workspace / f"web/assets/{name}.png").is_file()
+            }
             return {
                 "phase": phase,
                 "images": [rec],
@@ -1107,7 +1111,14 @@ class TestAgenticBuildV2(unittest.TestCase):
 
         critique_calls: list[str] = []
 
+        comparison = QualityVerdict(title="Example", aspect="art", verdict="matches",
+                                    evidence="Subject is legible at normal scale in the opening frame.")
+
         def critic_handler(ctx):
+            if "scene-1" in str(ctx["messages"]):
+                return VisualCritiqueResult(status="refine", summary="Silhouette too small")
+            if "scene-2" in str(ctx["messages"]):
+                return VisualCritiqueResult(status="ready", summary="Scene approved", verdicts=[comparison])
             if "first-playable" in str(ctx["messages"]):
                 return VisualCritiqueResult(keep="candidate", status="ready", summary="The captured subject matches the reference")
             critique_calls.append("called")
@@ -1118,11 +1129,15 @@ class TestAgenticBuildV2(unittest.TestCase):
                 return VisualCritiqueResult(keep="candidate", status="refine", shape_ready=False, summary="Refine vorcha shape", priorities=["Fix wings"])
             if n == 3:  # shape-refined -> shape ready, move to revision
                 return VisualCritiqueResult(keep="candidate", status="refine", shape_ready=True, summary="Shape good; polish HUD", priorities=["Polish HUD"])
-            return VisualCritiqueResult(keep="candidate", status="ready", shape_ready=True, summary="Visuals ready!", priorities=[])
+            return VisualCritiqueResult(keep="candidate", status="ready", shape_ready=True,
+                                        summary="Visuals ready!", verdicts=[comparison])
 
         def planner_handler(ctx):
             if ctx["schema"] is PlannerDocQueries:
-                return PlannerDocQueries(visual_queries=["Example subject reference"], rationale="Match the named subject")
+                return PlannerDocQueries(
+                    queries=["Example pacing"], visual_queries=["Example subject reference"],
+                    references=[{"title": "Example", "aspect": aspect} for aspect in ("gameplay", "art")],
+                )
             self.assertIn("reference-1.png", ctx["messages"][-1]["content"])
             return PlanAndContract(
                 goal="Starship duel.",
@@ -1136,6 +1151,11 @@ class TestAgenticBuildV2(unittest.TestCase):
                 is_game=True,
                 modeled_game_assets=True,
                 art_subjects=["galaxy", "vorcha"],
+                quality_targets=[
+                    {"title": "Example", "aspect": "art", "source_id": "I1", "standard": "Readable silhouettes"},
+                    {"title": "Example", "aspect": "gameplay", "source_id": "D1", "criterion": "AC-1",
+                     "standard": "Match the response time"},
+                ],
             )
 
         def tester_handler(_):
@@ -1160,9 +1180,25 @@ class TestAgenticBuildV2(unittest.TestCase):
                 ])
             return ChatResponse(tool_calls=[ToolCall(id="2", name="finish", arguments={"summary": "Done"})])
 
+        def reviewer(ctx):
+            if ctx["schema"] is GameplayAssessment:
+                self.assertIn("test_ac_1", ctx["messages"][-1]["content"])
+                return GameplayAssessment(verdicts=[QualityVerdict(
+                    title="Example", aspect="gameplay", verdict="matches",
+                    evidence="Test confirms response time.", test_id="test_game.T.test_ac_1",
+                )])
+            return ReviewOutput(findings=[])
+
         artist_pass = {"n": 0}
 
         def artist_handler(_m, turn):
+            if "visual designer" in _m[0]["content"]:
+                if turn % 2 == 0:
+                    return ChatResponse(tool_calls=[
+                        ToolCall(id=name, name="write_file", arguments={"path": f"web/assets/{name}.png", "content": "png"})
+                        for name in ("galaxy", "vorcha")
+                    ])
+                return ChatResponse(tool_calls=[ToolCall(id="scene", name="finish", arguments={"summary": "Scene ready"})])
             if turn % 2 == 0:
                 artist_pass["n"] += 1
                 # On pass 3 (first revision) and its in-place gate fix (pass 4), keep acceptance broken
@@ -1182,7 +1218,7 @@ class TestAgenticBuildV2(unittest.TestCase):
                 "planner": planner_handler,
                 "plan_checker": lambda _: PlanCheckResult(approved=True, is_game=True, modeled_game_assets=True),
                 "tester": tester_handler,
-                "reviewer": lambda _: ReviewOutput(findings=[]),
+                "reviewer": reviewer,
                 "game_artist": lambda _: ArtResearchQueries(queries=["Galaxy class starship"]),
                 "visual_critic": critic_handler,
             },
@@ -1193,7 +1229,13 @@ class TestAgenticBuildV2(unittest.TestCase):
             mock.patch.object(game_art_loop, "capture_gameplay", side_effect=fake_capture),
             mock.patch.object(game_art_loop, "research_visual_references", side_effect=fake_research),
         ):
-            run = WorkflowRun.create(Path(tmp) / "run", cfg, "Create an isometric starship game", llm=llm)
+            researcher = mock.Mock()
+            researcher.search.return_value = {
+                "status": "completed", "sources": [{"url": "https://example.org", "text": "Example pacing"}],
+                "errors": [],
+            }
+            run = WorkflowRun.create(Path(tmp) / "run", cfg, "Match Example gameplay and art", llm=llm,
+                                     researcher=researcher)
             state = run.execute()
             self.assertEqual(state.status, "completed", f"error={state.error} stop={state.stop_reason}")
             # Only ONE GPU swap for the ENTIRE 4-phase run (verifier_m -> builder_m)!
@@ -1206,6 +1248,12 @@ class TestAgenticBuildV2(unittest.TestCase):
             steps = [e["step"] for line in (run.dir / "events.jsonl").read_text().splitlines()
                      if (e := json.loads(line))["kind"] == "step_start"]
             self.assertLess(steps.index("research"), steps.index("plan_contract"))
+            self.assertEqual(steps.count("scene_assets"), 2)
+            self.assertLess(steps.index("scene_assets"), steps.index("implement"))
+            self.assertEqual(state.approved_scene, "scene-2")
+            self.assertTrue(state.report["gates"]["visual_quality"]["passed"])
+            self.assertEqual(state.visual_evidence["final-visual"]["revision"], state.head)
+            self.assertTrue(state.report["gates"]["gameplay_quality"]["passed"])
             self.assertLess(steps.index("first_playable"), steps.index("acceptance"))
             self.assertEqual(state.counters["game_visuals"], 1)
             self.assertEqual(state.counters["game_shape"], 1)
@@ -1214,6 +1262,12 @@ class TestAgenticBuildV2(unittest.TestCase):
             self.assertEqual(state.selected_art_phase, "revised-2")
             self.assertTrue((run.workspace.path / "game-art.lock.json").is_file())
             self.assertIn("READY art-pass-5", (run.workspace.path / "web/app.js").read_text(encoding="utf-8"))
+            # A later repair must be assessed again even with a selected, previously approved phase.
+            comparison.verdict = "below"
+            run.step_final(state)
+            self.assertEqual(state.status, "incomplete")
+            self.assertTrue(state.report["gates"]["acceptance"]["passed"])
+            self.assertFalse(state.report["gates"]["visual_quality"]["passed"])
 
     def test_red_check_allows_browser_stub_undefined_property_typeerror(self):
         from agentic_build import junit as v1_junit
@@ -1241,6 +1295,114 @@ class TestAgenticBuildV2(unittest.TestCase):
             message="TypeError: page.clock.advance is not a function",
         )
         self.assertIsNotNone(classify_red_failure(js_bug))
+
+    def test_reference_quality_needs_evidence_for_the_requested_aspect(self):
+        from agentic_build_v2 import quality
+        from agentic_build_v2.schemas import QualityTarget, QualityVerdict, WorkflowState
+
+        state = WorkflowState(run_id="test", prompt="Use the pacing of Example", tier="interactive")
+        state.research_intent = PlannerDocQueries(references=[{"title": "Example", "aspect": "gameplay"}])
+        state.planner_documentation = {"sources": [{"url": "https://example.org/guide"}]}
+        plan = PlanAndContract(
+            goal="Match pacing", stack_and_constraints="browser", public_interface="input",
+            acceptance_criteria=[AcceptanceCriterion(id="AC-2", description="Pace", observable_check="timer")],
+        )
+        self.assertTrue(quality.plan_errors(plan, state))
+        target = QualityTarget(title="Example", aspect="gameplay", source_id="D1", criterion="AC-2",
+                               standard="Response within one tick")
+        plan.quality_targets = [target]
+        self.assertEqual(quality.plan_errors(plan, state), [])
+        plan.quality_targets = [target.model_copy(update={"source_id": "I1"})]
+        self.assertTrue(quality.plan_errors(plan, state))
+        case = "test_input.Controls.test_response"
+        cases = quality.gameplay_tests(
+            {"test_input.py": 'class Controls:\n    def test_response(self):\n        "AC-2"\n        assert True'},
+            {case}, {"AC-2"},
+        )
+        verdict = QualityVerdict(title="Example", aspect="gameplay", test_id=case,
+                                 verdict="matches", evidence="Input takes effect in one tick.")
+        self.assertEqual(quality.assessment_errors([target], [verdict], cases), [])
+        for patch in [{"test_id": "other"}, {"aspect": "art"}, {"verdict": "unverified"}, {"verdict": "below"}]:
+            self.assertTrue(quality.assessment_errors([target], [verdict.model_copy(update=patch)], cases))
+        self.assertTrue(quality.assessment_errors([target], [], cases))
+
+    def test_unapproved_scene_blocks_implementation_and_unapproved_final_blocks_delivery(self):
+        from unittest import mock
+        from agentic_build_v2 import game_art_loop
+        from agentic_build_v2.engine import WorkflowStopped
+        from agentic_build_v2.schemas import VisualCritiqueResult
+
+        cfg = _make_config().model_copy(update={"plugin": "browser", "tier": "interactive"})
+        cfg.game_art.scene_attempts = 1
+        with tempfile.TemporaryDirectory() as tmp:
+            run = WorkflowRun.create(Path(tmp) / "run", cfg, "Design an interactive map")
+            state = run.state
+            state.visual_quality_required = True
+            state.vision_verified = True
+            state.tier = "localized"
+            run.step_implement(state)
+            self.assertEqual(state.next_step, "scene_assets")
+            self.assertEqual(state.counters["implement"], 0)
+            critique = VisualCritiqueResult(status="refine", summary="Labels overlap.")
+            def capture(state, phase, **kwargs):
+                ev = {"revision": state.head, "images": [{"label": "Main"}], "art": {}}
+                state.visual_evidence[phase] = ev
+                return ev
+            with (
+                mock.patch.object(run, "_tool_session"),
+                mock.patch.object(run, "run_own_gates", return_value=(True, "", None)),
+                mock.patch.object(run, "_capture_art_phase", side_effect=capture),
+                mock.patch.object(run, "_critique_visuals", return_value=critique),
+            ):
+                with self.assertRaisesRegex(WorkflowStopped, "Labels overlap"):
+                    run.step_scene_assets(state)
+                self.assertIsNone(state.approved_scene)
+                state.visual_evidence["baseline"] = {"critique": critique.model_dump(), "images": [{}]}
+                run._finalize_art_lock(state, "baseline")
+                self.assertIsNone(state.selected_art_phase)
+                self.assertFalse(run._final_visual_gate(state)["passed"])
+                critique.status = "ready"
+                self.assertTrue(run._final_visual_gate(state)["passed"])
+                state.art_subjects = ["missing"]
+                self.assertFalse(run._final_visual_gate(state)["passed"])
+        self.assertTrue(game_art_loop.validate_art_checkpoint({"assets": {"icon": {"drawn": False}}}))
+        offscreen = {"assets": {"icon": {"drawn": True, "visible_frames": []}}}
+        self.assertIn("No visible frame changed", game_art_loop.validate_art_checkpoint(offscreen)[0])
+
+    @unittest.skipUnless(os.getenv("GAME_ART_TEST_IMAGE"), "requires a Docker browser game image")
+    def test_browser_checks_pixels_for_each_registered_image(self):
+        from agentic_build_v2 import game_art_loop
+        from agentic_build_v2.runner import DockerRunner
+        from PIL import Image
+
+        runner = DockerRunner(Sandbox(kind="docker", image=os.environ["GAME_ART_TEST_IMAGE"]))
+        with tempfile.TemporaryDirectory(dir=os.getenv("GAME_ART_TEST_TEMP")) as tmp:
+            root = Path(tmp)
+            workspace = root / "workspace"
+            web = workspace / "web"
+            web.mkdir(parents=True)
+            assets = {key: f"web/{key}.png" for key in ("main", "hidden", "dom", "unused")}
+            for path in assets.values():
+                Image.new("RGB", (90, 80), "orange").save(workspace / path)
+            (workspace / "game-art.json").write_text(json.dumps({"assets": assets}))
+            (web / "index.html").write_text("""<!doctype html><canvas width=800 height=600></canvas>
+<img src="dom.png"><script>
+const context = document.querySelector("canvas").getContext("2d");
+for (const [name, x] of [["main", 150], ["hidden", 1200], ["unused", 20]]) {
+  const sprite = new Image();
+  sprite.onload = () => { if (name !== "unused") context.drawImage(sprite, x, 135) };
+  sprite.src = name + ".png";
+}
+</script>""")
+            replay = game_art_loop.default_browser_replay(workspace)
+            evidence = game_art_loop.capture_gameplay(root, workspace, runner, "final-visual", replay)
+            observed = evidence["art"]["assets"]
+            self.assertTrue(observed["main"]["visible_frames"])
+            self.assertTrue(observed["dom"]["visible_frames"])
+            self.assertTrue(observed["hidden"]["drawn"])
+            self.assertFalse(observed["hidden"]["visible_frames"])
+            self.assertTrue(observed["unused"]["loaded"])
+            self.assertFalse(observed["unused"]["drawn"])
 
     def test_validate_art_checkpoint_enforces_blender_assets_and_locked_geometry(self):
         from agentic_build_v2.game_art_loop import validate_art_checkpoint

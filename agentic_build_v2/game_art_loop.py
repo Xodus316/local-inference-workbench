@@ -217,8 +217,6 @@ def _verify_blender_geometry(
             continue
         if path.suffix.lower() == ".blend":
             blend_models[key] = rel
-        else:
-            hashes[key] = _file_sha256(path)
     if blend_models:
         in_dir = workspace / ".agentic" / "in"
         out_file = workspace / ".agentic" / "out" / "geometry-result.json"
@@ -280,11 +278,13 @@ def _collect_art_checkpoint(
         if not local_p:
             continue
         row = seen.get(rel) if isinstance(seen.get(rel), dict) else {}
+        digest = _file_sha256(local_p)
+        loaded = row.get("sha256") == digest
         assets_result[key] = {
             "file": rel,
-            "sha256": row.get("sha256") or _file_sha256(local_p),
-            "drawn": row.get("drawn") is True,
-            "loaded": bool(row),
+            "sha256": digest,
+            "drawn": loaded and row.get("drawn") is True,
+            "loaded": loaded,
         }
 
     shapes = spec.get("geometry") if isinstance(spec.get("geometry"), dict) else {}
@@ -324,7 +324,6 @@ def _collect_art_checkpoint(
         "fit": fit_scores,
         "weakest_iou": game_fit.weakest(fit_scores),
     }
-    (out_dir / "art.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     return record
 
 
@@ -332,6 +331,7 @@ def validate_art_checkpoint(
     art_record: dict[str, Any] | None,
     *,
     require_modeled: bool = False,
+    subjects: list[str] | None = None,
     prior_geometry: dict[str, str] | None = None,
     lock_geometry: bool = False,
 ) -> list[str]:
@@ -342,20 +342,25 @@ def validate_art_checkpoint(
     geometry = rec.get("geometry") or {}
     studies = rec.get("studies") or []
 
+    missing = sorted(set(subjects or []) - assets.keys())
+    if missing:
+        errors.append("Missing required runtime assets: " + ", ".join(missing))
+    invisible = [key for key, asset in assets.items() if asset.get("drawn") and asset.get("visible_frames") == []]
+    if invisible:
+        errors.append("No visible frame changed when hiding these assets: " + ", ".join(invisible))
+    not_drawn = [key for key, asset in assets.items() if not asset.get("drawn")]
+    if not_drawn:
+        errors.append(
+            "Registered assets were NOT drawn on screen during gameplay capture: "
+            + ", ".join(not_drawn)
+            + ". Load and display each registered image in the real scene using its entry-relative URL."
+        )
     if require_modeled:
         if not assets:
             errors.append(
                 "game-art.json must register rendered runtime sprite/image assets in `assets` "
                 "(e.g. `{\"assets\": {\"subject\": \"web/assets/subject-sheet.png\", ...}}`)."
             )
-        else:
-            not_drawn = [k for k, v in assets.items() if not v.get("drawn")]
-            if not_drawn:
-                errors.append(
-                    "Registered assets were NOT drawn on screen during gameplay capture: "
-                    + ", ".join(not_drawn)
-                    + ". Load each PNG via `new Image()` (`HTMLImageElement`) from `web/assets/` and render it with `ctx.drawImage(img, ...)`."
-                )
         if not geometry:
             errors.append(
                 "game-art.json must include verified Blender `.blend` models in `geometry` "
@@ -363,6 +368,9 @@ def validate_art_checkpoint(
                 "do NOT fall back to 2D-only Canvas polygons when Blender 3D modeling is required."
             )
         else:
+            missing_geometry = sorted(set(subjects or []) - geometry.keys())
+            if missing_geometry:
+                errors.append("Missing verified .blend geometry for: " + ", ".join(missing_geometry))
             orphan_geo = sorted(set(geometry.keys()) - set(assets.keys()))
             if orphan_geo:
                 errors.append(
@@ -430,6 +438,34 @@ def build_contact_sheet(run_dir: Path, phase: str, groups: list[tuple[str, list[
     return target, "\n".join(legend)
 
 
+def _verify_visible_assets(
+    workspace: Path, runner: Any, replay: dict[str, Any],
+    assets: dict[str, Any], images: list[dict[str, Any]], timeout: int,
+) -> None:
+    """A loaded image can be drawn offscreen, fully transparent or covered by another layer."""
+    paths = dict.fromkeys(item["file"] for item in assets.values() if item["drawn"])
+    request = workspace / ".agentic/in/replay.json"
+    out = workspace / ".agentic/out"
+    changed: dict[str, list[str]] = {}
+    for path in paths:
+        for image in images:
+            (out / ("probe-" + Path(image["path"]).name)).unlink(missing_ok=True)
+        request.write_text(json.dumps({**replay, "omitImage": path}), encoding="utf-8")
+        result = runner.run("node .agentic/in/game_capture.cjs", workspace, timeout)
+        if not result.passed:
+            raise ArtCaptureError(f"Visibility check failed for {path}: {result.output[-500:]}")
+        changed[path] = []
+        for image in images:
+            frame = Path(image["path"]).name
+            probe = out / ("probe-" + frame)
+            if not probe.is_file():
+                raise ArtCaptureError(f"Missing visibility probe for {path}: {frame}")
+            if _file_sha256(probe) != image["sha256"]:
+                changed[path].append(frame)
+    for asset in assets.values():
+        asset["visible_frames"] = changed.get(asset["file"], [])
+
+
 def capture_gameplay(
     run_dir: Path,
     workspace: Path,
@@ -477,6 +513,10 @@ def capture_gameplay(
     art_record = _collect_art_checkpoint(
         run_dir, workspace, runner, phase, artist_image=artist_image, timeout=timeout,
     )
+    if phase.startswith("scene-") or phase == "final-visual":
+        _verify_visible_assets(workspace, runner, replay, art_record["assets"], images, timeout)
+    checkpoint = run_dir / "visual-evidence" / phase / "art.json"
+    checkpoint.write_text(json.dumps(art_record, indent=2), encoding="utf-8")
     return {
         "phase": phase,
         "images": main_images,

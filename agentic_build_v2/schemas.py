@@ -24,12 +24,34 @@ class AcceptanceCriterion(StrictSchema):
     observable_check: str = Field(min_length=1, max_length=1000)
 
 
+class ReferenceAspect(StrictSchema):
+    title: str = Field(min_length=1, max_length=160)
+    aspect: Literal["art", "gameplay"]
+
+
+class QualityTarget(ReferenceAspect):
+    standard: str = Field(min_length=1, max_length=800)
+    source_id: str = Field(min_length=1, max_length=20)
+    criterion: str = Field(default="", max_length=20)
+
+
+class QualityVerdict(ReferenceAspect):
+    verdict: Literal["below", "matches", "exceeds", "unverified"]
+    evidence: str = Field(min_length=1, max_length=1200)
+    test_id: str = Field(default="", max_length=500)
+
+
+class GameplayAssessment(StrictSchema):
+    verdicts: list[QualityVerdict] = Field(max_length=12)
+
+
 class PlannerDocQueries(StrictSchema):
     """Public factual and visual searches chosen from the request before planning."""
     queries: list[str] = Field(default_factory=list, max_length=4)
 
     visual_queries: list[str] = Field(default_factory=list, max_length=3)
     rationale: str = Field(default="", max_length=1000)
+    references: list[ReferenceAspect] = Field(default_factory=list, max_length=12)
 
     @field_validator("queries", "visual_queries")
     @classmethod
@@ -58,6 +80,8 @@ class PlanAndContract(StrictSchema):
     modeled_game_assets: bool = False
     art_subjects: list[str] = Field(default_factory=list, max_length=12)
     svg_mockup: str | None = Field(default=None, max_length=120_000)
+    visual_quality_required: bool = False
+    quality_targets: list[QualityTarget] = Field(default_factory=list, max_length=12)
 
     def render_spec_md(self) -> str:
         lines = [
@@ -79,6 +103,12 @@ class PlanAndContract(StrictSchema):
             *(f"- **{c.id}**: {c.description} *(Observable: {c.observable_check})*" for c in self.acceptance_criteria),
             "",
         ]
+        if self.quality_targets:
+            lines += ["## Reference quality targets", ""]
+            for target in self.quality_targets:
+                lines.append(f"- {target.title} ({target.aspect}, {target.source_id}) "
+                             f"match or exceed {target.standard} {target.criterion}".rstrip())
+            lines.append("")
         if self.art_subjects:
             lines += [
                 "## 5b. Visual art subjects (`game-art.json`)",
@@ -111,6 +141,7 @@ class PlanIssue(StrictSchema):
 
 class PlanCheckResult(StrictSchema):
     approved: bool
+    visual_quality_required: bool = False
     issues: list[PlanIssue] = Field(default_factory=list, max_length=30)
     is_game: bool = False
     modeled_game_assets: bool = False
@@ -142,6 +173,7 @@ class VisualCritiqueResult(StrictSchema):
     summary: str = Field(min_length=1, max_length=3000)
     priorities: list[str] = Field(default_factory=list, max_length=6)
     visual_issues: list[str] = Field(default_factory=list, max_length=12)
+    verdicts: list[QualityVerdict] = Field(default_factory=list, max_length=12)
 
 
 class ChangeIntent(StrictSchema):
@@ -275,6 +307,10 @@ class WorkflowState(BaseModel):
     planning_mockup_image: dict[str, Any] | None = None
     reference_images: list[dict[str, Any]] = Field(default_factory=list)
     art_research: list[dict[str, Any]] = Field(default_factory=list)
+    visual_quality_required: bool = False
+    quality_targets: list[QualityTarget] = Field(default_factory=list)
+    approved_scene: str | None = None
+    scene_feedback: list[str] = Field(default_factory=list)
     after_first_playable: str = "acceptance"
     visual_evidence: dict[str, Any] = Field(default_factory=dict)
     shape_phase: str | None = None

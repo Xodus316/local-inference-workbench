@@ -139,6 +139,7 @@ class GameArtConfig(StrictModel):
     use_blender: bool = True
     require_blender_assets: bool = True
     artist_image: str | None = None
+    scene_attempts: int = Field(2, ge=1, le=5)
     shape_rounds: int = Field(2, ge=0, le=5)
     finish_rounds: int = Field(2, ge=1, le=5)
     silhouette_iou: float = Field(0.85, ge=0.1, le=1.0)

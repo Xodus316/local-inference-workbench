@@ -19,6 +19,16 @@ General coding defaults to **Agentic Build v2** (`agentic_build_v2`, policy `age
 
 > Legacy `agentic-build-v1` (OpenCode + game graphics/Blender refinement) remains supported when selected explicitly via `"policy": "agentic-build-v1"` or a legacy v1 profile config.
 
+## Scene and reference quality
+
+When a brief names a game as a positive reference, the workflow aims to **match or exceed its quality** in each requested aspect. A reference for gameplay sets expectations for controls, responsiveness, pacing and outcomes within the requested scope. An art reference sets expectations for composition, form, readability, lighting and effects. A title can supply either aspect or both. The planner respects explicit differences and uses original content.
+
+Research records each title and aspect. The plan links gameplay targets to retrieved documents and observable acceptance criteria, and art targets to supplied or retrieved images. Missing sources, targets or criteria block the plan. The final gameplay reviewer checks the implementation and the passing tests against the cited material. Each verdict must cite a passing test for the corresponding criterion. A below-target, missing or unverified verdict prevents completion.
+
+For visually demanding browser projects, the workflow runs `scene_assets` after the independent tests are frozen and before full implementation. The artist creates original assets and one representative scene at the real application entry point. The acceptance suite stays hidden. The reviewer judges the rendered scene at normal size. The artist gets the feedback and can revise in place, with two total attempts by default (`game_art.scene_attempts`). Exhaustion stops the run before full implementation.
+
+Register principal image assets under their planned IDs in `game-art.json`. The host checks the bytes loaded by the browser and replays the same inputs with each distinct image hidden in turn. A registered image must affect at least one captured frame. This check supports HTML images and Canvas 2D image draws. The reviewer also checks whether the intended subject is recognizable in context. Modeled projects with Blender verification enabled require verified geometry and rendered studies.
+
 ## Comparing the first running interface
 
 For browser projects with supplied or researched reference images or a planning mockup, the workflow captures the first runnable implementation before acceptance and repair. This also happens when the build succeeds and developer tests fail. The visual reviewer receives the labeled reference images, mockup and actual browser frames. Its findings go to subsequent implementation, repair and code review. The run report links the comparison sheet and records the reviewed commit. Network access for research stays on the host.
@@ -31,7 +41,7 @@ The host freezes the JUnit test identities and their multiplicities alongside th
 
 After a final gate fails, `general-coding resume --run <directory>` starts a focused repair from the saved verified checkpoint. The report records the checkpoint and failed gates. The repair uses the remaining wall-clock budget and reruns the final checks. Set `limits.final_repair_attempts` to adjust the default of one recovery attempt. Earlier phases and the accepted art pass remain available in the run history.
 
-The optional visual phase takes its subjects, mechanics, camera and style from the brief and supplied references. The tactical duel has a separate [benchmark art brief](../benchmarks/starship-duel/art-direction.md).
+The optional later art phase can refine approved scenes. Final verification recaptures the delivered revision after any rollback or repair. Visual completion requires a ready verdict, the planned runtime assets, and a match or better for each art target. The report records the selected scene, comparison sheets, test evidence and quality verdicts. These are model judgments grounded in the captured evidence. The tactical duel has a separate [benchmark art brief](../benchmarks/starship-duel/art-direction.md).
 
 ## Legacy graphics and UI for games (`agentic-build-v1`)
 

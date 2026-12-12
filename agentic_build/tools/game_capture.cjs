@@ -90,16 +90,23 @@ async function main() {
       return;
     }
     await page.route(startUrl, route => route.fulfill({contentType: 'text/html', body: '<!doctype html>'}), {times: 1});
-    await page.addInitScript(() => {
+    // A visibility probe repeats the same inputs while suppressing one asset's drawing.
+    // Keep the original load and dimensions so layout and game state do not change.
+    const omitted = request.omitImage ? origin + '/' + path.relative(root, path.resolve(request.omitImage))
+      .split(path.sep).map(encodeURIComponent).join('/') : null;
+    await page.addInitScript(omitted => {
       const used = new Set();
       window.__gameReviewDrawn = used;
       const draw = CanvasRenderingContext2D.prototype.drawImage;
       CanvasRenderingContext2D.prototype.drawImage = function(source,...args) {
-        const result = draw.call(this,source,...args);
-        if (source instanceof HTMLImageElement) used.add(source.currentSrc || source.src);
-        return result;
+        if (source instanceof HTMLImageElement) {
+          const url = source.currentSrc || source.src;
+          if (omitted && url && new URL(url).pathname === new URL(omitted).pathname) return;
+          used.add(url);
+        }
+        return draw.call(this,source,...args);
       };
-    });
+    }, omitted);
     await page.goto(startUrl);
     await page.clock.install({ time: new Date('2025-01-01T00:00:00Z') });
     await page.clock.pauseAt(new Date('2025-01-01T00:00:01Z'));
@@ -107,6 +114,17 @@ async function main() {
     let index = 0;
     const drawn = new Set();
     async function snapshot(name) {
+      if (omitted) {
+        await page.evaluate(url => {
+          for (const image of document.images) {
+            if (image.currentSrc && new URL(image.currentSrc).pathname === new URL(url).pathname) {
+              image.style.setProperty('opacity', '0', 'important');
+            }
+          }
+        }, omitted);
+        await page.screenshot({path: '.agentic/out/probe-' + name});
+        return;
+      }
       await page.screenshot({path: '.agentic/out/' + name});
       const images = await page.evaluate(() => [...window.__gameReviewDrawn,
         ...Array.from(document.images).filter(img => img.naturalWidth && img.checkVisibility() &&
@@ -121,6 +139,7 @@ async function main() {
       await snapshot('motion-' + n + '.png');
     }
     if (scriptError) throw scriptError;
+    if (omitted) return;
     for (const value of drawn) {
       if (!value || !value.startsWith(origin + '/')) continue;
       const file = path.join(root, decodeURIComponent(new URL(value).pathname));
