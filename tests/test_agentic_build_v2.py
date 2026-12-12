@@ -1296,6 +1296,35 @@ class TestAgenticBuildV2(unittest.TestCase):
         )
         self.assertIsNotNone(classify_red_failure(js_bug))
 
+    def test_vision_challenge_uses_artist_transport_outside_art_phase(self):
+        from contextlib import contextmanager
+        from unittest import mock
+        from agentic_build_v2.lineup_lease import GeneralLineupLease
+
+        active = []
+
+        @contextmanager
+        def profile(stage, effort):
+            self.assertFalse(active)
+            active.append(stage)
+            try:
+                yield
+            finally:
+                active.pop()
+
+        def verify(bridge, frames, timeout):
+            self.assertEqual(active, ["agentic_game_artist"])
+            return {"passed": True}
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("agentic_build.artist_vision.verify", verify):
+            lease = GeneralLineupLease(_make_config(), Path(tmp), "unused", mock.Mock())
+            owner = mock.Mock(vision_enabled=True)
+            owner.bridge.turn_profile = profile
+            lease._owners["builder_m"] = (owner, {})
+            lease._turn_stack.enter_context(profile("v2_scene_review", "medium"))
+            self.assertTrue(lease.verify_vision("builder_m", [("example", b"frame")])["passed"])
+            self.assertFalse(active)
+
     def test_reference_quality_needs_evidence_for_the_requested_aspect(self):
         from agentic_build_v2 import quality
         from agentic_build_v2.schemas import QualityTarget, QualityVerdict, WorkflowState
@@ -1354,8 +1383,10 @@ class TestAgenticBuildV2(unittest.TestCase):
                 mock.patch.object(run, "_capture_art_phase", side_effect=capture),
                 mock.patch.object(run, "_critique_visuals", return_value=critique),
             ):
+                run.step_scene_assets(state)
+                self.assertEqual(state.next_step, "scene_review")
                 with self.assertRaisesRegex(WorkflowStopped, "Labels overlap"):
-                    run.step_scene_assets(state)
+                    run.step_scene_review(state)
                 self.assertIsNone(state.approved_scene)
                 state.visual_evidence["baseline"] = {"critique": critique.model_dump(), "images": [{}]}
                 run._finalize_art_lock(state, "baseline")

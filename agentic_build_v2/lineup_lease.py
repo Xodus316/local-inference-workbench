@@ -220,9 +220,11 @@ class GeneralLineupLease:
             return None
         from agentic_build.artist_vision import verify
         bridge = owner.bridge
-        # acquire() has already entered bridge.turn_profile("agentic_game_artist", ...) for game_* steps;
-        # never nest turn_profile() on the bridge (native_transport forbids nested profiles).
-        receipt = verify(bridge, frames, timeout)
+        # The native bridge only attaches challenge frames under the artist profile.
+        # End the current turn first. The subsequent critique acquires its own profile.
+        self._turn_stack.close()
+        with bridge.turn_profile("agentic_game_artist", "medium"):
+            receipt = verify(bridge, frames, timeout)
         self.log("artist_vision_check", {"model": model_name, **receipt})
         return receipt
 

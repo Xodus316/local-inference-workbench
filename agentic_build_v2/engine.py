@@ -53,6 +53,7 @@ from .tool_loop import ScopePolicy, normalize_relpath, run_tool_loop
 STEPS = (
     "research",
     "scene_assets",
+    "scene_review",
     "first_playable",
     "plan_contract",
     "plan_check",
@@ -300,12 +301,20 @@ class WorkflowRun:
         state = self.state
         if state.status == "incomplete":
             gates = (state.report or {}).get("gates") or {}
-            if not gates or not self._recovery_available(state):
+            scene = state.visual_evidence.get(f"scene-{state.counters.get('scene', 0)}", {})
+            if not self._recovery_available(state):
                 return state
-            # Legacy finals stored their checkpoint in report.final_commit and omitted resume_at.
-            state.head = state.recovery_commit or state.report.get("final_commit") or state.head
-            state.next_step = "final_repair"
-            state.recovery_attempts += 1
+            if gates:
+                # Legacy finals stored their checkpoint in report.final_commit and omitted resume_at.
+                state.head = state.recovery_commit or state.report.get("final_commit") or state.head
+                state.next_step = "final_repair"
+                state.recovery_attempts += 1
+            elif (state.scene_feedback and not state.vision_verified and not state.approved_scene
+                  and scene.get("images") and scene.get("revision") == state.head):
+                # Reassess the same captured revision after a transport failure, without a new artist turn.
+                state.next_step = "scene_review"
+            else:
+                return state
             state.stop_reason = None
         if state.status in {"completed", "awaiting_approval"}:
             return state
@@ -1053,16 +1062,24 @@ class WorkflowRun:
         )
         self._restore_frozen_suite(state)
         self.commit(state, f"Representative scene {attempt}")
+        state.counters["scene"] = attempt
+        state.next_step = "scene_review"
+
+    def step_scene_review(self, state: WorkflowState) -> None:
+        attempt = state.counters["scene"]
+        phase = f"scene-{attempt}"
         ok, feedback, _ = self.run_own_gates(include_dev_tests=False)
         errors = [feedback] if not ok else []
         if ok:
             try:
-                self._capture_art_phase(state, phase)
+                previous = state.visual_evidence.get(phase, {})
+                if previous.get("revision") != state.head or not previous.get("images"):
+                    self._capture_art_phase(state, phase)
+                    self.save()
                 critique = self._critique_visuals(state, phase)
                 errors = self._visual_errors(state, phase, critique)
             except game_art_loop.ArtCaptureError as exc:
                 errors = [str(exc)]
-        state.counters["scene"] = attempt
         state.scene_feedback = errors
         self.event("scene_review", {"phase": phase, "revision": state.head, "errors": errors})
         if not errors:
@@ -1519,6 +1536,8 @@ class WorkflowRun:
         if hasattr(self.lease, "has_vision") and not self.lease.has_vision(model_name):
             raise WorkflowStopped(f"{phase} requires a vision-capable visual_critic. {model_name} has no projector.")
         self._verify_vision_once(state, frames)
+        if not state.vision_verified:
+            raise RuntimeError(f"Vision verification failed before {phase} critique. Resume to retry the check.")
 
         ev = state.visual_evidence.get(phase, {})
         fit_fb = game_art_loop.fit_feedback_text(ev.get("art"))
