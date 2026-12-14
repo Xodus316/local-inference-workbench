@@ -52,6 +52,7 @@ class VisualSubject(StrictSchema):
 
 
 class ReferenceBrief(StrictSchema):
+    exclude_gameplay: list[str] = Field(default_factory=list, max_length=12)
     subjects: list[VisualSubject] = Field(max_length=6)
 
 

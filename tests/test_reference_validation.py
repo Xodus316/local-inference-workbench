@@ -9,7 +9,7 @@ from PIL import Image
 
 from agentic_build_v2 import game_art_loop as art, references
 from agentic_build_v2.engine import WorkflowRun, WorkflowStopped
-from agentic_build_v2.schemas import ReferenceBrief, ReferenceReview, VisualSubject
+from agentic_build_v2.schemas import PlannerDocQueries, ReferenceBrief, ReferenceReview, VisualSubject
 from test_agentic_build_v2 import _make_config
 
 
@@ -50,6 +50,42 @@ class TestReferenceValidation(unittest.TestCase):
         self.assertEqual(records[0]["source"], rows[-1][1])
         self.assertEqual(get.call_count, 2)
         self.assertEqual(audit[0]["verdict"], "unconfirmed identity")
+
+    def test_incomplete_research_can_resume_once_without_losing_evidence(self):
+        self.state.art_research.pop(0)
+        self.state.status = "incomplete"
+        self.state.report = {"gates": {}}
+        self.state.next_step = "end"
+        self.run.save()
+        with patch.object(self.run, "_find_subject", return_value=None) as find:
+            for _ in range(2):
+                result = self.run.execute()
+                self.assertEqual(result.status, "incomplete")
+                self.assertIn("Atlas", result.stop_reason)
+            self.assertEqual(find.call_count, 1)
+            self.assertEqual(result.art_research[0]["subject"], "Luna")
+            self.assertEqual(result.counters["research_retry"], 1)
+            self.assertEqual(result.recovery_attempts, 0)
+
+    def test_research_retries_only_the_missing_subject_before_planning(self):
+        self.state.research_intent = PlannerDocQueries(
+            visual_queries=["Luna view", "Atlas view"], references=[
+                dict(title="Atlas", aspect="art"), dict(title="Atlas", aspect="gameplay"),
+                dict(title="Luna", aspect="gameplay"),
+            ])
+        self.state.reference_brief.exclude_gameplay = ["Atlas"]
+        old = self.state.art_research.pop()
+        with patch.object(self.run, "_find_subject", return_value=None) as find, self.assertRaises(WorkflowStopped):
+            self.run.step_research(self.state)
+        self.assertEqual(find.call_count, 1)
+        self.assertEqual([r.aspect for r in self.state.research_intent.references], ["art", "gameplay"])
+        terms = references.search_terms(self.state.reference_brief.subjects[1], self.state.research_intent)
+        self.assertIn("Luna view", terms)
+        self.assertNotIn("Atlas view", terms)
+        with patch.object(self.run, "_find_subject", return_value=old):
+            self.run.step_research(self.state)
+        self.assertEqual(self.state.next_step, "plan_contract")
+        self.assertFalse(self.state.planner_documentation["errors"])
 
     def test_incomplete_coverage_blocks_artist(self):
         self.state.art_research.pop()

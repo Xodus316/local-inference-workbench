@@ -306,7 +306,12 @@ class WorkflowRun:
             scene = state.visual_evidence.get(f"scene-{state.counters.get('scene', 0)}", {})
             if not self._recovery_available(state):
                 return state
-            if gates:
+            if (not gates and state.reference_brief and state.contract_commit == state.scaffold_commit
+                    and not state.counters.get("research_retry") and references.missing(state)):
+                state.next_step = "research"
+                state.counters["research_retry"] = 1
+                state.report = None
+            elif gates:
                 # Legacy finals stored their checkpoint in report.final_commit and omitted resume_at.
                 state.head = state.recovery_commit or state.report.get("final_commit") or state.head
                 state.next_step = "final_repair"
@@ -615,6 +620,10 @@ class WorkflowRun:
     def step_research(self, state: WorkflowState) -> None:
         if state.planner_documentation is None:
             self._run_planner_research(state)
+        elif state.reference_brief:
+            self._collect_subjects(state, state.planner_documentation)
+        if missing := references.missing(state):
+            raise WorkflowStopped("Missing required visual references: " + ", ".join(missing))
         if state.tier == "localized" and state.research_intent and state.research_intent.references:
             # A named benchmark needs a contract and traceable acceptance criteria.
             state.tier = "interactive" if self.plugin.name == "browser" else "standard"
@@ -1028,7 +1037,7 @@ class WorkflowRun:
     def _find_subject(self, state: WorkflowState, subject: VisualSubject, *, retry=False):
         excluded = {item.get(k) for item in [*state.reference_images, *state.art_research, *state.reference_checks]
                     for k in ("source", "sha256") if item.get(k)}
-        terms = references.search_terms(subject)
+        terms = references.search_terms(subject, state.research_intent)
         if retry:
             terms = terms[1:] + terms[:1]
         for q in terms:
@@ -1052,8 +1061,19 @@ class WorkflowRun:
                 raise WorkflowStopped(str(exc)) from exc
             if len(subjects) + len(state.reference_images) > 6:
                 raise WorkflowStopped("More than six reference images required. Narrow the visual scope.")
-            state.reference_brief = ReferenceBrief(subjects=subjects)
+            state.reference_brief = brief.model_copy(update={"subjects": subjects})
             self.save()
+        if state.research_intent:
+            excluded = {references.key(t) for t in state.reference_brief.exclude_gameplay}
+            retained = []
+            for ref in state.research_intent.references:
+                name = references.key(ref.title)
+                if ref.aspect == "gameplay" and (name in excluded or name not in references.key(state.prompt)):
+                    self.event("reference_scope_correction", ref.model_dump())
+                else:
+                    retained.append(ref)
+            state.research_intent.references = retained
+            report["references"] = [r.model_dump() for r in retained]
         missing = []
         for subject in state.reference_brief.subjects:
             if any(i.get("subject") == subject.name for i in state.art_research):
@@ -1064,9 +1084,17 @@ class WorkflowRun:
             else:
                 missing.append(subject.name)
             self.save()
+        if state.contract_commit == state.scaffold_commit:
+            # Recovery can fill an earlier slot after later subjects were already found.
+            order = {s.name: i for i, s in enumerate(state.reference_brief.subjects)}
+            state.art_research.sort(key=lambda r: order.get(r.get("subject"), len(order)))
         report["visual_references"] = [*state.reference_images, *state.art_research]
+        marker = "Missing source-confirmed reference: "
+        report["errors"] = [e for e in report["errors"] if not str(e).startswith(marker)]
+        if not missing and not report["errors"] and state.art_research:
+            report["status"] = "completed"
         if missing:
-            report["errors"].append("Missing source-confirmed reference: " + ", ".join(missing))
+            report["errors"].append(marker + ", ".join(missing))
             report["status"] = "partial"
         return missing
 
@@ -1087,11 +1115,11 @@ class WorkflowRun:
                 raw = references.read_image(self.dir, item)
                 if item.get("verified_sha256") != item["sha256"]:
                     pending[f"I{index}"] = (item, raw)
-            missing = set(by_name) - {i.get("subject") for i in state.art_research}
+            missing = references.missing(state)
             if missing:
                 raise WorkflowStopped("Missing required visual references: " + ", ".join(sorted(missing)))
             if not pending:
-                return
+                break
             model_name, _ = self.config.profile_for("visual_critic")
             self.lease.acquire(model_name, state)
             if hasattr(self.lease, "has_vision") and not self.lease.has_vision(model_name):
