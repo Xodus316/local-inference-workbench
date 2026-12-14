@@ -728,7 +728,7 @@ def _search_exa_reference_images(query: str, limit: int = 4, timeout: int = 12) 
     seen_img: set[str] = set()
     for row in rows[:limit]:
         page_url = str(row.get("url") or "").strip()
-        title = str(row.get("title") or query).strip()[:100]
+        title = str(row.get("title") or "").strip()[:160]
         if not page_url.startswith(("http://", "https://")):
             continue
         for img_url in _extract_page_images(page_url, timeout=min(timeout, 10), query=query):
@@ -767,7 +767,7 @@ def _search_wikimedia_images(query: str, limit: int = 3, timeout: int = 10) -> l
             if not mime.startswith("image/") or "svg" in mime:
                 continue
             img_url = info.get("thumburl") or info.get("url")
-            title = str(page.get("title") or query).replace("File:", "")[:100]
+            title = str(page.get("title") or "").replace("File:", "")[:160]
             if img_url:
                 found.append((title, img_url))
         return found
@@ -781,49 +781,47 @@ def research_visual_references(
     *,
     max_images: int = 3,
     timeout: int = 12,
+    subject: str = "",
+    excluded: set[str] | None = None,
+    audit: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Host-owned public visual reference fetcher (Exa public pages + Wikimedia fallback; sandbox stays offline)."""
     records: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
+    from .references import identity_match
+
+    def candidates(query):
+        yield from _search_exa_reference_images(query, limit=3, timeout=timeout)
+        for title, url in _search_wikimedia_images(query, limit=3, timeout=timeout):
+            yield title, url, ""
+
+    seen = set(excluded or ())
     for q in queries[:4]:
         if len(records) >= max_images:
             break
-        candidates = _search_exa_reference_images(q, limit=3, timeout=timeout)
-        fetched_for_query = False
-        for title, img_url, page_url in candidates:
-            if img_url in seen_urls:
+        downloads = 0
+        for title, img_url, page_url in candidates(q):
+            if img_url in seen:
                 continue
-            seen_urls.add(img_url)
-            png_bytes = _download_image_as_png(img_url, timeout=timeout, referer=page_url)
-            if png_bytes:
-                rec = retain_png(
-                    run_dir,
-                    "research",
-                    f"reference-{len(records) + 1}.png",
-                    f"{q}: {title}"[:120],
-                    png_bytes,
-                )
-                rec.update(source=img_url, page_url=page_url, query=q)
-                records.append(rec)
-                fetched_for_query = True
+            seen.add(img_url)
+            if subject and not identity_match(subject, title, page_url, img_url):
+                if audit is not None:
+                    audit.append(dict(subject=subject, query=q, source=img_url, page_url=page_url,
+                                      title=title, verdict="unconfirmed identity"))
+                continue
+            downloads += 1
+            if downloads > 6:
                 break
-        if not fetched_for_query and len(records) < max_images:
-            for title, img_url in _search_wikimedia_images(q, limit=3, timeout=timeout):
-                if img_url in seen_urls:
-                    continue
-                seen_urls.add(img_url)
-                png_bytes = _download_image_as_png(img_url, timeout=timeout)
-                if png_bytes:
-                    rec = retain_png(
-                        run_dir,
-                        "research",
-                        f"reference-{len(records) + 1}.png",
-                        f"{q}: {title}"[:120],
-                        png_bytes,
-                    )
-                    rec.update(source=img_url, query=q)
-                    records.append(rec)
-                    break
+            data = _download_image_as_png(img_url, timeout=timeout, referer=page_url or None)
+            if not data:
+                continue
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in seen:
+                continue
+            seen.add(digest)
+            rec = retain_png(run_dir, "research", f"reference-{digest}.png", title or img_url[:120], data)
+            rec.update(source=img_url, page_url=page_url, title=title, query=q, subject=subject)
+            records.append(rec)
+            break
     return records
 
 
@@ -841,7 +839,7 @@ def collect_visual_frames(
     if state.reference_images:
         groups.append(("Reference", state.reference_images[:3]))
     if state.art_research:
-        groups.append(("Researched ref", state.art_research[:3]))
+        groups.append(("Researched ref", state.art_research[:6]))
     if state.planning_mockup_image:
         groups.append(("Plan", [state.planning_mockup_image]))
     if prior_phase and prior_phase in state.visual_evidence:

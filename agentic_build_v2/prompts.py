@@ -26,6 +26,8 @@ def planner_doc_queries_messages(config: Config, request: str) -> list[dict[str,
         "Read the request as a researcher before the design is chosen. Identify the public entities, "
         "behaviors, conventions, standards, visual subjects and named works on which a good answer depends. "
         f"{REFERENCE_STANDARD}List each such title and aspect in references, twice if both apply. "
+        "A request for similar looks alone is art only. Do not infer a gameplay benchmark from "
+        "a visual comparison. List only works the user explicitly uses as benchmarks. "
         "Prioritize factual gameplay searches and representative in-use art images for those titles "
         "within the query budget. Ignore incidental mentions and negative examples. "
         "For external references, search even if they seem familiar. In queries, cover how the referenced "
@@ -82,7 +84,9 @@ def plan_and_contract_messages(
         "standard. Number sources D1, D2, ... in sources order and images I1, I2, ... in visual_references "
         "order. For gameplay use a supplied D-number source_id and a criterion AC-n testing inputs, "
         "timing, state changes and feedback as applicable. For art use a supplied I-number source_id "
-        "and describe what must be visible at normal size. Never invent evidence."
+        "and describe what must be visible at normal size. Never invent evidence. "
+        "Do not add benchmarks for individual features or named objects. Use only the cited works "
+        "and aspects in references. Researched images are provisional until visual validation. "
     )
     user_parts = [f"User request:\n{request}", _env_block(config)]
     if planner_docs and (planner_docs.get("status") != "skipped" or planner_docs.get("visual_references")

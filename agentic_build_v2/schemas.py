@@ -45,6 +45,26 @@ class GameplayAssessment(StrictSchema):
     verdicts: list[QualityVerdict] = Field(max_length=12)
 
 
+class VisualSubject(StrictSchema):
+    name: str = Field(min_length=1, max_length=100)
+    query: str = Field(min_length=1, max_length=220)
+    alternate: str = Field(min_length=1, max_length=220)
+
+
+class ReferenceBrief(StrictSchema):
+    subjects: list[VisualSubject] = Field(max_length=6)
+
+
+class ImageDecision(StrictSchema):
+    image_id: str = Field(pattern=r"^I[1-9][0-9]*$")
+    verdict: Literal["verified", "wrong", "uncertain"]
+    evidence: str = Field(min_length=1, max_length=600)
+
+
+class ReferenceReview(StrictSchema):
+    decisions: list[ImageDecision] = Field(max_length=6)
+
+
 class PlannerDocQueries(StrictSchema):
     """Public factual and visual searches chosen from the request before planning."""
     queries: list[str] = Field(default_factory=list, max_length=4)
@@ -260,6 +280,8 @@ class WorkflowState(BaseModel):
 
     # Plan & blocker ratchet state
     research_intent: PlannerDocQueries | None = None
+    reference_brief: ReferenceBrief | None = None
+    reference_checks: list[dict[str, Any]] = Field(default_factory=list)
     planner_documentation: dict[str, Any] | None = None
     criteria: list[str] = Field(default_factory=list)
     contract_paths: list[str] = Field(default_factory=list)

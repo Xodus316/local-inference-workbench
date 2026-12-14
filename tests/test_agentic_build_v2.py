@@ -21,6 +21,8 @@ from agentic_build_v2.schemas import (
     PlanCheckResult,
     PlanIssue,
     PlannerDocQueries,
+    ReferenceBrief,
+    ReferenceReview,
     ReviewFinding,
     ReviewOutput,
     Ruling,
@@ -1107,6 +1109,7 @@ class TestAgenticBuildV2(unittest.TestCase):
             rec = game_art_loop.retain_png(run_dir, "research", "reference-1.png", "Galaxy ref", tiny_png)
             rec["source"] = "https://commons.wikimedia.org/wiki/File:example.png"
             rec["query"] = queries[0]
+            rec["subject"] = kwargs["subject"]
             return [rec]
 
         critique_calls: list[str] = []
@@ -1115,6 +1118,8 @@ class TestAgenticBuildV2(unittest.TestCase):
                                     evidence="Subject is legible at normal scale in the opening frame.")
 
         def critic_handler(ctx):
+            if ctx["schema"] is ReferenceReview:
+                return {"decisions": [{"image_id": "I1", "verdict": "verified", "evidence": "Distinct dashboard layout"}]}
             if "scene-1" in str(ctx["messages"]):
                 return VisualCritiqueResult(status="refine", summary="Silhouette too small")
             if "scene-2" in str(ctx["messages"]):
@@ -1138,6 +1143,8 @@ class TestAgenticBuildV2(unittest.TestCase):
                     queries=["Example pacing"], visual_queries=["Example subject reference"],
                     references=[{"title": "Example", "aspect": aspect} for aspect in ("gameplay", "art")],
                 )
+            if ctx["schema"] is ReferenceBrief:
+                return ReferenceBrief(subjects=[])
             self.assertIn("reference-1.png", ctx["messages"][-1]["content"])
             return PlanAndContract(
                 goal="Starship duel.",
@@ -1248,6 +1255,8 @@ class TestAgenticBuildV2(unittest.TestCase):
             steps = [e["step"] for line in (run.dir / "events.jsonl").read_text().splitlines()
                      if (e := json.loads(line))["kind"] == "step_start"]
             self.assertLess(steps.index("research"), steps.index("plan_contract"))
+            self.assertEqual(state.reference_checks[-1]["verdict"], "verified")
+            self.assertEqual(state.art_research[0]["verified_sha256"], state.art_research[0]["sha256"])
             self.assertEqual(steps.count("scene_assets"), 2)
             self.assertLess(steps.index("scene_assets"), steps.index("implement"))
             self.assertEqual(state.approved_scene, "scene-2")
@@ -1340,6 +1349,8 @@ class TestAgenticBuildV2(unittest.TestCase):
         target = QualityTarget(title="Example", aspect="gameplay", source_id="D1", criterion="AC-2",
                                standard="Response within one tick")
         plan.quality_targets = [target]
+        self.assertTrue(quality.plan_errors(plan, state))
+        state.planner_documentation["sources"][0]["title"] = "Example pacing guide"
         self.assertEqual(quality.plan_errors(plan, state), [])
         plan.quality_targets = [target.model_copy(update={"source_id": "I1"})]
         self.assertTrue(quality.plan_errors(plan, state))

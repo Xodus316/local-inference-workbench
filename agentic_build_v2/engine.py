@@ -28,14 +28,16 @@ from langgraph.graph import END, START, StateGraph
 from agentic_build import junit
 from agentic_build.workspace import Workspace, matches
 
-from . import game_art_loop, prompts, quality, red_check
+from . import game_art_loop, prompts, quality, red_check, references
 from .config import Config, ModelProfile
 from .llm import HttpLLMClient, LLMClient
 from .plugins import DomainPlugin, get_plugin
 from .runner import JUNIT, CommandResult, make_runner, resolve_artist_image
 from .schemas import (
     ArbitrationOutput,
-    ArtResearchQueries,
+    ReferenceBrief,
+    ReferenceReview,
+    VisualSubject,
     ChangeIntent,
     DiagnosisOutput,
     FailureSnapshot,
@@ -654,18 +656,12 @@ class WorkflowRun:
         report["rationale"] = proposed.rationale
         report["references"] = [ref.model_dump() for ref in proposed.references]
         report["visual_queries"] = proposed.visual_queries
-        if proposed.visual_queries and self.config.plugin == "browser" and self.config.game_art.web_research:
-            state.art_research = game_art_loop.research_visual_references(
-                self.dir, proposed.visual_queries, max_images=3, timeout=cfg.timeout_seconds,
-            )
-            represented = {item.get("query") for item in state.art_research}
-            for query in proposed.visual_queries:
-                if query not in represented:
-                    report["errors"].append(f"No usable public reference image for: {query}")
-            if not queries:
-                report["status"] = "completed" if state.art_research else "failed"
-            elif report["errors"] and (state.art_research or report["sources"]):
-                report["status"] = "partial"
+        if self.config.plugin == "browser" and self.config.game_art.web_research and (
+                proposed.visual_queries or any(r.aspect == "art" for r in proposed.references)
+                or (self.config.game_art.enabled and state.tier != "localized")):
+            missing = self._collect_subjects(state, report)
+            if not queries and state.art_research and not missing:
+                report["status"] = "completed"
         report["visual_references"] = [*state.reference_images, *state.art_research]
         state.planner_documentation = report
         self.save()
@@ -1000,7 +996,7 @@ class WorkflowRun:
     def _requires_scene(self, state: WorkflowState) -> bool:
         return self.plugin.name == "browser" and bool(
             state.visual_quality_required or state.modeled_game_assets or state.art_subjects
-            or state.reference_images or quality.targets(state, "art")
+            or state.reference_images or state.art_research or quality.targets(state, "art")
             or (state.is_game and (self.config.game_art.enabled or state.art_research))
         )
 
@@ -1029,8 +1025,111 @@ class WorkflowRun:
         evidence["quality_errors"] = errors
         return errors
 
+    def _find_subject(self, state: WorkflowState, subject: VisualSubject, *, retry=False):
+        excluded = {item.get(k) for item in [*state.reference_images, *state.art_research, *state.reference_checks]
+                    for k in ("source", "sha256") if item.get(k)}
+        terms = references.search_terms(subject)
+        if retry:
+            terms = terms[1:] + terms[:1]
+        for q in terms:
+            timeout = self._remaining_timeout(self.config.planner_research.timeout_seconds)
+            found = game_art_loop.research_visual_references(
+                self.dir, [q], max_images=1, timeout=timeout, subject=subject.name,
+                excluded=excluded, audit=state.reference_checks,
+            )
+            self.event("reference_search", {"subject": subject.name, "query": q,
+                                            "candidate": found[0]["source"] if found else None})
+            if found:
+                return found[0]
+        return None
+
+    def _collect_subjects(self, state, report, role="planner"):
+        if state.reference_brief is None:
+            brief = self._structured(state, role, references.brief_messages(state.prompt, report), ReferenceBrief)
+            try:
+                subjects = references.required(brief, state.prompt, report["references"])
+            except ValueError as exc:
+                raise WorkflowStopped(str(exc)) from exc
+            if len(subjects) + len(state.reference_images) > 6:
+                raise WorkflowStopped("More than six reference images required. Narrow the visual scope.")
+            state.reference_brief = ReferenceBrief(subjects=subjects)
+            self.save()
+        missing = []
+        for subject in state.reference_brief.subjects:
+            if any(i.get("subject") == subject.name for i in state.art_research):
+                continue
+            candidate = self._find_subject(state, subject)
+            if candidate:
+                state.art_research.append(candidate)
+            else:
+                missing.append(subject.name)
+            self.save()
+        report["visual_references"] = [*state.reference_images, *state.art_research]
+        if missing:
+            report["errors"].append("Missing source-confirmed reference: " + ", ".join(missing))
+            report["status"] = "partial"
+        return missing
+
+    def _validate_references(self, state):
+        report = state.planner_documentation or {"references": [], "errors": [], "sources": []}
+        if self.config.game_art.web_research and state.reference_brief is None and (
+                state.art_research or state.modeled_game_assets or state.art_subjects):
+            # Older checkpoints and projects whose visual scope only became clear during planning.
+            state.art_research = []
+            self._collect_subjects(state, report, "visual_critic")
+            state.planner_documentation = report
+        subjects = state.reference_brief.subjects if state.reference_brief else []
+        by_name = {s.name: s for s in subjects}
+        supplied = len(state.reference_images)
+        for attempt in range(3):
+            pending = {}
+            for index, item in enumerate([*state.reference_images, *state.art_research], 1):
+                raw = references.read_image(self.dir, item)
+                if item.get("verified_sha256") != item["sha256"]:
+                    pending[f"I{index}"] = (item, raw)
+            missing = set(by_name) - {i.get("subject") for i in state.art_research}
+            if missing:
+                raise WorkflowStopped("Missing required visual references: " + ", ".join(sorted(missing)))
+            if not pending:
+                return
+            model_name, _ = self.config.profile_for("visual_critic")
+            self.lease.acquire(model_name, state)
+            if hasattr(self.lease, "has_vision") and not self.lease.has_vision(model_name):
+                raise WorkflowStopped("Reference verification requires a vision-capable reviewer.")
+            self._verify_vision_once(state, [(k, v[1]) for k, v in pending.items()])
+            if not state.vision_verified:
+                raise RuntimeError("Vision verification failed before reference review. Resume to retry.")
+            review = self._structured(state, "visual_critic",
+                                      references.review_messages(state.prompt, pending), ReferenceReview)
+            failed = []
+            for decision in references.decisions(pending, review):
+                self.event("reference_review", decision)
+                state.reference_checks.append(decision)
+                item = pending[decision["image_id"]][0]
+                if decision["verdict"] == "verified":
+                    item["verified_sha256"] = item["sha256"]
+                    item["evidence"] = decision["evidence"]
+                else:
+                    failed.append(decision)
+            self.save()
+            if not failed:
+                break
+            for decision in failed:
+                idx = int(decision["image_id"][1:]) - 1 - supplied
+                replacement = None
+                if idx >= 0 and attempt < 2 and decision["subject"] in by_name:
+                    replacement = self._find_subject(state, by_name[decision["subject"]], retry=True)
+                if not replacement:
+                    raise WorkflowStopped(f"Unverified reference for {decision['subject']}: {decision['evidence']}")
+                state.art_research[idx] = replacement
+            report["visual_references"] = [*state.reference_images, *state.art_research]
+            self.save()
+        report["visual_references"] = [*state.reference_images, *state.art_research]
+        self.save()
+
     def step_scene_assets(self, state: WorkflowState) -> None:
         """Build and verify one representative scene while the acceptance suite stays hidden."""
+        self._validate_references(state)
         attempt = state.counters.get("scene", 0) + 1
         phase = f"scene-{attempt}"
         refs = [*state.reference_images, *state.art_research]
@@ -1047,6 +1146,8 @@ class WorkflowRun:
         system, user = prompts.scene_prompts(
             self.config, spec, state.art_subjects, state.scene_feedback, self._requires_models(state),
         )
+        for i, rec in enumerate(refs, 1):
+            user += f"\nVerified I{i} ({rec.get('subject') or rec['label']}): {rec['evidence']}"
         user += f"\nOriginal brief:\n{state.prompt}\nReplay: {json.dumps(state.browser_replay)}"
         acc = self.acceptance_dir
         scope = ScopePolicy(
@@ -1723,18 +1824,14 @@ class WorkflowRun:
             return
         state.shape_phase = "baseline"
         state.finish_phase = "baseline"
-        if state.modeled_game_assets and self.config.game_art.web_research and not state.art_research:
+        if state.modeled_game_assets and self.config.game_art.web_research and state.reference_brief is None:
             state.next_step = "game_art_research"
         else:
             state.next_step = "game_visuals"
 
     def step_game_art_research(self, state: WorkflowState) -> None:
         state.counters["game_art_research"] = state.counters.get("game_art_research", 0) + 1
-        msgs = prompts.art_research_queries_messages(state.prompt, state.art_subjects)
-        proposed: ArtResearchQueries = self._structured(state, "game_artist", msgs, ArtResearchQueries)
-        records = game_art_loop.research_visual_references(self.dir, proposed.queries, max_images=3)
-        state.art_research = records
-        self.event("game_art_research", {"queries": proposed.queries, "images": len(records)})
+        self._validate_references(state)
         state.next_step = "game_visuals"
 
     def step_game_visuals(self, state: WorkflowState) -> None:
@@ -1993,6 +2090,7 @@ class WorkflowRun:
             "open_findings": state.open_findings,
             "minor_findings": state.minor_findings,
             "upheld_tests": state.upheld_tests,
+            "reference_checks": state.reference_checks,
             "planner_research": (
                 {
                     "provider": state.planner_documentation.get("provider"),
@@ -2050,6 +2148,12 @@ def render_report(report: dict[str, Any]) -> str:
             f"{h['failing_count']}{'(rollback)' if h['rolled_back'] else ''}" for h in report["failure_history"]
         )
         lines.append(f"- **Acceptance failures:** {curve}")
+    if report.get("reference_checks"):
+        lines += ["", "## Visual reference validation", ""]
+        for item in report["reference_checks"]:
+            if item.get("image_id"):
+                lines.append(f"- [{item['subject']}]({item['path']}) ({item['verdict']}) "
+                             f"{item['evidence']} {item.get('source') or ''}")
     if report.get("quality_targets"):
         lines += ["", "## Reference quality targets", ""]
         for target in report["quality_targets"]:

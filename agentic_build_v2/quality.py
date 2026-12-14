@@ -5,6 +5,7 @@ import ast
 import re
 from typing import Any
 
+from .references import key, identity_match
 from .schemas import PlanAndContract, QualityTarget, QualityVerdict, ReferenceAspect, WorkflowState
 
 
@@ -35,6 +36,15 @@ def plan_errors(plan: PlanAndContract, state: WorkflowState) -> list[str]:
         prefix = "I" if target.aspect == "art" else "D"
         if target.source_id not in available or not target.source_id.startswith(prefix):
             errors.append(f"{target.title} needs a retrieved {target.aspect} source ({prefix} number).")
+        elif target.aspect == "art" and available[target.source_id].get("subject"):
+            if key(available[target.source_id]["subject"]) != key(target.title):
+                errors.append(f"{target.title} needs its own art reference, not {target.source_id}.")
+        elif target.aspect == "gameplay" and _key(target) in expected:
+            doc = available[target.source_id]
+            if not identity_match(target.title, str(doc.get("title") or ""), doc["url"]) and (
+                key(target.title) not in key(str(doc.get("text") or ""))
+            ):
+                errors.append(f"{target.source_id} does not identify {target.title}.")
         if target.aspect == "gameplay" and target.criterion not in {c.id for c in plan.acceptance_criteria}:
             errors.append(f"Link {target.title} gameplay to an observable AC-n criterion.")
         if not target.title.strip() or not target.standard.strip():
