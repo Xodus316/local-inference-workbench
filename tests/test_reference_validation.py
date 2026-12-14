@@ -51,6 +51,18 @@ class TestReferenceValidation(unittest.TestCase):
         self.assertEqual(get.call_count, 2)
         self.assertEqual(audit[0]["verdict"], "unconfirmed identity")
 
+    def test_failed_plan_with_incomplete_evidence_returns_to_research(self):
+        self.state.art_research.pop()
+        self.state.status = "failed"
+        self.state.resume_at = "plan_contract"
+        self.run.save()
+        with patch.object(self.run, "_find_subject", return_value=None) as find:
+            result = self.run.execute()
+        find.assert_called_once()
+        self.assertEqual(result.status, "incomplete")
+        self.assertIn("Luna", result.stop_reason)
+        self.assertEqual(result.counters["plan"], 0)
+
     def test_incomplete_research_can_resume_once_without_losing_evidence(self):
         self.state.art_research.pop(0)
         self.state.status = "incomplete"

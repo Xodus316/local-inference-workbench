@@ -327,6 +327,9 @@ class WorkflowRun:
             return state
         if state.status in {"failed", "paused"} and state.resume_at:
             state.next_step = state.resume_at
+            # Runs created before the coverage gate can have a failed plan with partial research.
+            if state.next_step == "plan_contract" and references.missing(state):
+                state.next_step = "research"
         state.status = "running"
         state.resume_at = None
         state.error = None
