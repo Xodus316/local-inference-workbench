@@ -22,7 +22,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from agentic_build import game_fit
 from agentic_build.game_evidence import check_png
@@ -118,9 +118,11 @@ def normalize_replay(raw: dict[str, Any] | None, workspace: Path) -> dict[str, A
         label = str(s.get("label") or f"Shot {idx}")[:60]
         actions = []
         for a in (s.get("actions") or [])[:8]:
-            if not isinstance(a, dict) or a.get("kind") not in valid_kinds:
+            if not isinstance(a, dict):
                 continue
-            kind = a["kind"]
+            kind = a.get("kind") or a.get("type")
+            if kind not in valid_kinds:
+                continue
             if kind == "wait":
                 ms = max(16, min(8000, int(a.get("ms") or 300)))
                 actions.append({"kind": "wait", "ms": ms})
@@ -155,6 +157,9 @@ def capture_mockup(run_dir: Path, workspace: Path, runner: Any, svg_text: str, t
     if not res.passed or not out_png.is_file():
         return None
     try:
+        with Image.open(out_png) as image:
+            if image.convert("RGB").getcolors(maxcolors=1) is not None:
+                return None
         return retain_png(run_dir, "planning", "plan.png", "Planning mockup", out_png.read_bytes())
     except Exception:
         return None
@@ -334,6 +339,7 @@ def validate_art_checkpoint(
     subjects: list[str] | None = None,
     prior_geometry: dict[str, str] | None = None,
     lock_geometry: bool = False,
+    require_scene: bool = False,
 ) -> list[str]:
     """Validate that modeled games actually use Blender .blend models, drawn runtime PNGs, and studies."""
     errors: list[str] = []
@@ -348,6 +354,11 @@ def validate_art_checkpoint(
     invisible = [key for key, asset in assets.items() if asset.get("drawn") and asset.get("visible_frames") == []]
     if invisible:
         errors.append("No visible frame changed when hiding these assets: " + ", ".join(invisible))
+    if require_scene:
+        absent = [key for key, asset in assets.items() if not asset.get("scene_frames")]
+        if absent:
+            errors.append("No verified pixels inside the main playfield for: " + ", ".join(absent)
+                          + ". Render the registered artwork in play. Sidebar and study images do not count.")
     not_drawn = [key for key, asset in assets.items() if not asset.get("drawn")]
     if not_drawn:
         errors.append(
@@ -438,6 +449,26 @@ def build_contact_sheet(run_dir: Path, phase: str, groups: list[tuple[str, list[
     return target, "\n".join(legend)
 
 
+def _scene_difference(original: Path, probe: Path, region: dict | None) -> dict | None:
+    """Measure the actual contribution of an asset, excluding panels and unrelated DOM images."""
+    if not region:
+        return None
+    with Image.open(original) as before, Image.open(probe) as after:
+        diff = ImageChops.difference(before.convert("RGB"), after.convert("RGB"))
+    for box in region["exclude"]:
+        diff.paste((0, 0, 0), tuple(box))
+    x, y, right, bottom = region["box"]
+    scene = diff.crop((x, y, right, bottom))
+    r, g, b = scene.split()
+    mask = ImageChops.lighter(ImageChops.lighter(r, g), b)
+    bounds = mask.getbbox()
+    if bounds is None:
+        return None
+    pixels = scene.width * scene.height - mask.histogram()[0]
+    return {"pixels": pixels, "bounds": list(bounds), "playfield": [right - x, bottom - y],
+            "area_fraction": round(pixels / (scene.width * scene.height), 6)}
+
+
 def _verify_visible_assets(
     workspace: Path, runner: Any, replay: dict[str, Any],
     assets: dict[str, Any], images: list[dict[str, Any]], timeout: int,
@@ -446,7 +477,12 @@ def _verify_visible_assets(
     paths = dict.fromkeys(item["file"] for item in assets.values() if item["drawn"])
     request = workspace / ".agentic/in/replay.json"
     out = workspace / ".agentic/out"
+    try:
+        regions = json.loads((out / "scene-regions.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ArtCaptureError("Missing or invalid browser playfield evidence.") from exc
     changed: dict[str, list[str]] = {}
+    contributions = {}
     for path in paths:
         for image in images:
             (out / ("probe-" + Path(image["path"]).name)).unlink(missing_ok=True)
@@ -455,6 +491,7 @@ def _verify_visible_assets(
         if not result.passed:
             raise ArtCaptureError(f"Visibility check failed for {path}: {result.output[-500:]}")
         changed[path] = []
+        contributions[path] = {}
         for image in images:
             frame = Path(image["path"]).name
             probe = out / ("probe-" + frame)
@@ -462,8 +499,12 @@ def _verify_visible_assets(
                 raise ArtCaptureError(f"Missing visibility probe for {path}: {frame}")
             if _file_sha256(probe) != image["sha256"]:
                 changed[path].append(frame)
+                delta = _scene_difference(out / frame, probe, regions.get(frame))
+                if delta:
+                    contributions[path][frame] = delta
     for asset in assets.values():
         asset["visible_frames"] = changed.get(asset["file"], [])
+        asset["scene_frames"] = contributions.get(asset["file"], {})
 
 
 def capture_gameplay(
@@ -481,13 +522,14 @@ def capture_gameplay(
     _install_capture_script(workspace)
     out_dir = workspace / ".agentic" / "out"
     (out_dir / "art-usage.json").unlink(missing_ok=True)
+    (out_dir / "scene-regions.json").unlink(missing_ok=True)
     labels = [(f"frame-{i}.png", shot["label"]) for i, shot in enumerate(replay["shots"], 1)]
     motion_labels = [(f"motion-{i}.png", f"+{i * 150} ms") for i in range(1, 7)]
     for name, _ in labels + motion_labels:
         (out_dir / name).unlink(missing_ok=True)
 
     (workspace / ".agentic" / "in" / "replay.json").write_text(
-        json.dumps({**replay, "artOverrides": {}}), encoding="utf-8",
+        json.dumps({**replay, "artOverrides": {}, "sceneRegions": True}), encoding="utf-8",
     )
     res = runner.run("node .agentic/in/game_capture.cjs", workspace, timeout)
     if not res.passed:
@@ -513,7 +555,7 @@ def capture_gameplay(
     art_record = _collect_art_checkpoint(
         run_dir, workspace, runner, phase, artist_image=artist_image, timeout=timeout,
     )
-    if phase.startswith("scene-") or phase == "final-visual":
+    if phase != "first-playable" and art_record["assets"]:
         _verify_visible_assets(workspace, runner, replay, art_record["assets"], images, timeout)
     checkpoint = run_dir / "visual-evidence" / phase / "art.json"
     checkpoint.write_text(json.dumps(art_record, indent=2), encoding="utf-8")
@@ -863,12 +905,11 @@ def collect_visual_frames(
     extras: list[tuple[str, dict[str, Any]]] = []
     for item in (cur.get("images") or [])[:2]:
         extras.append((f"{phase} â€” {item['label']}", item))
+    # Keep the source views sharp across revisions. Studies remain in the contact sheet.
+    for i, item in enumerate([*state.reference_images, *state.art_research], 1):
+        extras.append((f"I{i} {item.get('subject') or item['label']}", item))
     for item in studies[:2]:
-        extras.append((f"Study â€” {item['label']}", item))
-    for item in (state.reference_images or [])[:1]:
-        extras.append((f"Reference â€” {item['label']}", item))
-    for item in (state.art_research or [])[:1]:
-        extras.append((f"Researched â€” {item['label']}", item))
+        extras.append((f"Study - {item['label']}", item))
 
     for label, rec in extras:
         if len(frames) >= max_frames:

@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from .references import key, identity_match
-from .schemas import PlanAndContract, QualityTarget, QualityVerdict, ReferenceAspect, WorkflowState
+from .schemas import LayoutReview, PlanAndContract, QualityTarget, QualityVerdict, ReferenceAspect, WorkflowState
 
 
 def sources(state: WorkflowState) -> dict[str, dict[str, Any]]:
@@ -49,6 +49,43 @@ def plan_errors(plan: PlanAndContract, state: WorkflowState) -> list[str]:
             errors.append(f"Link {target.title} gameplay to an observable AC-n criterion.")
         if not target.title.strip() or not target.standard.strip():
             errors.append("Give a named reference and an observable standard.")
+    return errors
+
+
+def rendering_errors(plan: PlanAndContract, request: str, environment: str, modeled: bool) -> list[str]:
+    """Catch explicit blanket bans even when the optional plan checker is skipped."""
+    design = "\n".join([plan.stack_and_constraints, plan.public_interface, *plan.non_goals])
+    allowed = request + "\n" + environment
+    errors = []
+    if modeled and re.search(
+        r"\b(?:all|only)\s+(?:\w+\s+){0,2}(?:assets|artwork|sprites|graphics)\s+(?:are |must be |will be )?"
+        r"(?:procedurally drawn|drawn (?:directly )?(?:on|with|in) canvas|procedural only)"
+        r"|\bno (?:image files|runtime images|rendered sprites)\b", design, re.I
+    ):
+        errors.append("Procedural-only rendering conflicts with the required modeled assets. "
+                      "Allow rendered production images alongside procedural effects.")
+    ban = r"\b(?:no|forbid|exclude|disable|without)\s+"
+    for feature, restriction, explicit in (
+        ("renderer", ban + r"(?:external |third-party )?(?:game )?(?:engines?|frameworks?|libraries|renderers?)\b",
+         r"\b(?:vanilla|dependency[- ]free|no dependencies|zero dependencies|standard library only)\b"),
+        ("camera", ban + r"(?:camera )?(?:panning|zoom(?:ing)?|camera movement)\b",
+         r"\b(?:fixed|static|locked|stationary) (?:camera|view|screen)\b"),
+    ):
+        if (re.search(restriction, design, re.I) and not re.search(restriction, allowed, re.I)
+                and not re.search(explicit, allowed, re.I)):
+            errors.append(f"Remove the unsupported {feature} ban. Describe the visible result and leave "
+                          "implementation choices open within the actual project constraints.")
+    return errors
+
+
+def visual_check_errors(review: LayoutReview | None) -> list[str]:
+    if review is None:
+        return ["Missing independent visual quality assessment."]
+    errors = []
+    for name in type(review).model_fields:
+        check = getattr(review, name)
+        if not check.passed or not check.evidence.strip():
+            errors.append(f"{name.replace('_', ' ')}: {check.evidence.strip() or 'missing visual evidence'}")
     return errors
 
 

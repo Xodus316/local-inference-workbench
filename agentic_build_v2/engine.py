@@ -35,6 +35,8 @@ from .plugins import DomainPlugin, get_plugin
 from .runner import JUNIT, CommandResult, make_runner, resolve_artist_image
 from .schemas import (
     ArbitrationOutput,
+    LayoutReview,
+    MockupDraft,
     ReferenceBrief,
     ReferenceReview,
     VisualSubject,
@@ -715,6 +717,15 @@ class WorkflowRun:
             plan: PlanAndContract = self._structured(state, "planner", msgs, PlanAndContract)
             stub_errors = self.plugin.validate_contract(self.workspace.path, plan)
             stub_errors.extend(quality.plan_errors(plan, state))
+            if self.plugin.name == "browser" and (plan.is_game or plan.modeled_game_assets
+                    or plan.visual_quality_required or plan.art_subjects or self._requires_scene(state)):
+                stub_errors.extend(quality.rendering_errors(
+                    plan, state.prompt, self.config.environment_notes or "",
+                    (plan.modeled_game_assets or state.modeled_game_assets) and self.config.game_art.use_blender
+                    and self.config.game_art.require_blender_assets,
+                ))
+                if plan.svg_mockup and not game_art_loop.extract_svg_mockup("", plan.svg_mockup):
+                    plan.svg_mockup = None
             if self.plugin.name != "browser" and any(t.aspect == "art" for t in plan.quality_targets):
                 raise WorkflowStopped("Art reference comparison requires a browser capture profile.")
             for entry in plan.contract_files:
@@ -756,6 +767,8 @@ class WorkflowRun:
         state.is_game = bool(plan.is_game) or state.is_game
         state.modeled_game_assets = bool(plan.modeled_game_assets) or state.modeled_game_assets
         state.art_subjects = list(plan.art_subjects)
+        state.planning_mockup_image = None
+        state.mockup_review = None
         if self._requires_scene(state) or (self.config.game_art.enabled and self.plugin.name == "browser"):
             svg_text = game_art_loop.extract_svg_mockup(spec_path.read_text(encoding="utf-8"), plan.svg_mockup)
             if svg_text:
@@ -811,6 +824,9 @@ class WorkflowRun:
             else:
                 minors.append(dumped)
 
+        for problem in check.unsupported_rendering_constraints:
+            blockers.append({"severity": "blocker", "problem": problem,
+                             "suggestion": "Remove the unsupported rendering or camera restriction."})
         state.plan_checked_once = True
         state.locked_plan_minors.extend(minors)
         state.minor_findings.extend({"stage": "plan", **m} for m in minors)
@@ -1021,7 +1037,9 @@ class WorkflowRun:
         art = evidence.get("art") or {}
         errors = game_art_loop.validate_art_checkpoint(
             art, require_modeled=self._requires_models(state), subjects=state.art_subjects,
+            require_scene=state.is_game or state.modeled_game_assets,
         )
+        errors.extend(quality.visual_check_errors(critique.graphics))
         if state.modeled_game_assets and not self._requires_models(state) and not art.get("assets"):
             errors.append("Register the runtime artwork for modeled subjects in game-art.json.")
         if not state.vision_verified or not evidence.get("images"):
@@ -1034,6 +1052,7 @@ class WorkflowRun:
         if fit is not None and fit < self.config.game_art.silhouette_iou:
             errors.append(f"Silhouette IoU {fit:.3f} below {self.config.game_art.silhouette_iou}.")
         errors.extend(quality.assessment_errors(quality.targets(state, "art"), critique.verdicts))
+        errors = list(dict.fromkeys(errors))
         evidence["quality_errors"] = errors
         return errors
 
@@ -1123,13 +1142,7 @@ class WorkflowRun:
                 raise WorkflowStopped("Missing required visual references: " + ", ".join(sorted(missing)))
             if not pending:
                 break
-            model_name, _ = self.config.profile_for("visual_critic")
-            self.lease.acquire(model_name, state)
-            if hasattr(self.lease, "has_vision") and not self.lease.has_vision(model_name):
-                raise WorkflowStopped("Reference verification requires a vision-capable reviewer.")
-            self._verify_vision_once(state, [(k, v[1]) for k, v in pending.items()])
-            if not state.vision_verified:
-                raise RuntimeError("Vision verification failed before reference review. Resume to retry.")
+            self._ensure_visual_review(state, [(k, v[1]) for k, v in pending.items()], "references")
             review = self._structured(state, "visual_critic",
                                       references.review_messages(state.prompt, pending), ReferenceReview)
             failed = []
@@ -1158,28 +1171,73 @@ class WorkflowRun:
         report["visual_references"] = [*state.reference_images, *state.art_research]
         self.save()
 
+    def _approve_mockup(self, state: WorkflowState, refs: list[dict]) -> None:
+        """Inspect the rendered layout before spending any artist turns. Retry the sketch only."""
+        candidate = state.planning_mockup_image
+        binding = {"contract": state.contract_commit, "references": [r["sha256"] for r in refs]}
+        previous = state.mockup_review or {}
+        if (candidate and previous.get("passed") and previous.get("binding") == binding
+                and previous.get("sha256") == candidate["sha256"]):
+            references.read_image(self.dir, candidate)
+            return
+
+        frames = [(f"I{i} {r.get('subject') or r['label']}", references.read_image(self.dir, r))
+                  for i, r in enumerate(refs, 1)]
+        if len(frames) > 5:
+            sheet, legend = game_art_loop.build_contact_sheet(self.dir, "layout-references", [("Reference", refs)])
+            frames = [(legend, sheet.read_bytes())]
+        brief = state.prompt + "\nVisual targets: " + json.dumps(
+            [t.model_dump() for t in quality.targets(state, "art")])
+        errors = []
+        for attempt in range(2):
+            if not candidate:
+                draft = self._structured(state, "visual_critic",
+                                         prompts.mockup_messages(brief, frames, errors, draft=True), MockupDraft)
+                svg = game_art_loop.extract_svg_mockup("", draft.svg)
+                if svg:
+                    candidate = game_art_loop.capture_mockup(
+                        self.dir, self.workspace.path, self.runner, svg,
+                        timeout=self._remaining_timeout(self.config.limits.command_timeout_seconds),
+                    )
+                if not candidate:
+                    errors = ["SVG must be complete, render successfully and contain visible content."]
+                    self.event("mockup_rejected", {"errors": errors})
+                    continue
+            images = [*frames, ("Candidate layout", references.read_image(self.dir, candidate))]
+            self._ensure_visual_review(state, images, "mockup")
+            review = self._structured(state, "visual_critic",
+                                      prompts.mockup_messages(brief, images, errors, draft=False), LayoutReview)
+            errors = quality.visual_check_errors(review)
+            state.mockup_review = {"passed": not errors, "binding": binding, "sha256": candidate["sha256"],
+                                   "path": candidate["path"], "review": review.model_dump()}
+            self.event("mockup_review", {**state.mockup_review, "attempt": attempt + 1})
+            if not errors:
+                state.planning_mockup_image = candidate
+                self.save()
+                return
+            state.planning_mockup_image = candidate = None
+        raise WorkflowStopped("Layout not approved before asset creation: " + " | ".join(errors))
+
     def step_scene_assets(self, state: WorkflowState) -> None:
         """Build and verify one representative scene while the acceptance suite stays hidden."""
         self._validate_references(state)
         attempt = state.counters.get("scene", 0) + 1
         phase = f"scene-{attempt}"
         refs = [*state.reference_images, *state.art_research]
+        self._approve_mockup(state, refs)
         if refs:
             game_art_loop.stage_references_into_workspace(self.dir, self.workspace.path, refs)
-        frames = []
-        if attempt > 1 and f"scene-{attempt - 1}" in state.visual_evidence:
-            frames, _ = game_art_loop.collect_visual_frames(self.dir, state, f"scene-{attempt - 1}")
-        else:
-            for item in [*refs, state.planning_mockup_image]:
-                if item:
-                    frames.append((item["label"], (self.dir / item["path"]).read_bytes()))
-        spec = state.prompt if state.tier == "localized" else (self.workspace.path / "SPEC.md").read_text(encoding="utf-8")
+        frames = [(r.get("subject") or r["label"], references.read_image(self.dir, r)) for r in refs]
+        frames.insert(0, ("Approved layout", references.read_image(self.dir, state.planning_mockup_image)))
+        previous = state.visual_evidence.get(f"scene-{attempt - 1}", {})
+        if previous.get("images"):
+            frames.insert(1, ("Prior scene", references.read_image(self.dir, previous["images"][0])))
         system, user = prompts.scene_prompts(
-            self.config, spec, state.art_subjects, state.scene_feedback, self._requires_models(state),
+            self.config, state.prompt, state.art_subjects, state.scene_feedback, self._requires_models(state),
         )
         for i, rec in enumerate(refs, 1):
-            user += f"\nVerified I{i} ({rec.get('subject') or rec['label']}): {rec['evidence']}"
-        user += f"\nOriginal brief:\n{state.prompt}\nReplay: {json.dumps(state.browser_replay)}"
+            user += f"\nVerified I{i} (.agentic/in/art-reference-{i}.png): {rec['evidence']}"
+        user += f"\nReplay: {json.dumps(state.browser_replay)}"
         acc = self.acceptance_dir
         scope = ScopePolicy(
             can_read=lambda p: not matches(p, acc) and not p.startswith(".git/"),
@@ -1652,6 +1710,16 @@ class WorkflowRun:
         })
         return evidence
 
+    def _ensure_visual_review(self, state, frames, phase):
+        # Ensure active model is resident and vision verified once
+        model_name, _ = self.config.profile_for("visual_critic")
+        self.lease.acquire(model_name, state)
+        if hasattr(self.lease, "has_vision") and not self.lease.has_vision(model_name):
+            raise WorkflowStopped(f"{phase} requires a vision-capable visual_critic. {model_name} has no projector.")
+        self._verify_vision_once(state, frames)
+        if not state.vision_verified:
+            raise RuntimeError(f"Vision verification failed before {phase} critique. Resume to retry the check.")
+
     def _critique_visuals(
         self,
         state: WorkflowState,
@@ -1662,15 +1730,7 @@ class WorkflowRun:
         frames, legend = game_art_loop.collect_visual_frames(
             self.dir, state, phase, prior_phase=prior_phase,
         )
-        # Ensure active model is resident and vision verified once
-        model_name, _ = self.config.profile_for("visual_critic")
-        self.lease.acquire(model_name, state)
-        if hasattr(self.lease, "has_vision") and not self.lease.has_vision(model_name):
-            raise WorkflowStopped(f"{phase} requires a vision-capable visual_critic. {model_name} has no projector.")
-        self._verify_vision_once(state, frames)
-        if not state.vision_verified:
-            raise RuntimeError(f"Vision verification failed before {phase} critique. Resume to retry the check.")
-
+        self._ensure_visual_review(state, frames, phase)
         ev = state.visual_evidence.get(phase, {})
         fit_fb = game_art_loop.fit_feedback_text(ev.get("art"))
         msgs = prompts.visual_critique_messages(
@@ -1683,8 +1743,15 @@ class WorkflowRun:
             fit_feedback=fit_fb,
             pacing=ev.get("pacing"),
             art_targets=[target.model_dump() for target in quality.targets(state, "art")],
+            scene_coverage={name: {k: v for k, v in item["scene_frames"].items() if k.startswith("frame-")}
+                            for name, item in (ev.get("art") or {}).get("assets", {}).items()
+                            if "scene_frames" in item},
         )
         critique: VisualCritiqueResult = self._structured(state, "visual_critic", msgs, VisualCritiqueResult)
+        graphic_errors = quality.visual_check_errors(critique.graphics)
+        if graphic_errors:
+            critique.status = "refine"
+            critique.priorities = [*graphic_errors, *critique.priorities][:6]
         ev["critique"] = critique.model_dump()
         self.event("visual_critique", {
             "phase": phase,
@@ -1709,7 +1776,9 @@ class WorkflowRun:
         base_sha = state.head
         assert base_sha is not None
 
-        refs = [*(state.reference_images or []), *(state.art_research or [])]
+        self._validate_references(state)
+        refs = [*state.reference_images, *state.art_research]
+        self._approve_mockup(state, refs)
         game_art_loop.stage_references_into_workspace(self.dir, self.workspace.path, refs)
         prior_ev = state.visual_evidence.get(prior_phase, {})
         frames, _ = game_art_loop.collect_visual_frames(self.dir, state, prior_phase)
@@ -1774,6 +1843,7 @@ class WorkflowRun:
             art_errors = game_art_loop.validate_art_checkpoint(
                 ev_local.get("art"),
                 require_modeled=require_modeled,
+                require_scene=state.is_game or state.modeled_game_assets,
                 subjects=state.art_subjects,
                 prior_geometry=prior_geo,
                 lock_geometry=(mode == "revision" and require_modeled),
@@ -2150,8 +2220,12 @@ class WorkflowRun:
                 else None
             ),
             "quality_targets": [t.model_dump() for t in state.quality_targets],
+            "mockup_review": state.mockup_review,
             "approved_scene": state.approved_scene,
             "scene_feedback": state.scene_feedback,
+            "scene_reviews": {k: {"revision": v.get("revision"), "graphics": (v.get("critique") or {}).get("graphics"),
+                                  "errors": v.get("quality_errors", [])}
+                              for k, v in state.visual_evidence.items() if k.startswith("scene-")},
             "first_playable": state.visual_evidence.get("first-playable"),
             "recovery_commit": state.recovery_commit,
             "recovery_attempts": state.recovery_attempts,
@@ -2185,16 +2259,30 @@ def render_report(report: dict[str, Any]) -> str:
             if item.get("image_id"):
                 lines.append(f"- [{item['subject']}]({item['path']}) ({item['verdict']}) "
                              f"{item['evidence']} {item.get('source') or ''}")
+    if layout := report.get("mockup_review"):
+        lines += ["", "## Layout review", "", f"[Rendered mockup]({layout['path']})"]
+        for field, check in layout["review"].items():
+            result = "passed" if check["passed"] else "failed"
+            lines.append(f"- {field.replace('_', ' ')} ({result}) {check['evidence']}")
     if report.get("quality_targets"):
         lines += ["", "## Reference quality targets", ""]
         for target in report["quality_targets"]:
             lines.append(f"- {target['title']} ({target['aspect']}, {target['source_id']}) — {target['standard']}")
+    for phase, scene in report.get("scene_reviews", {}).items():
+        lines += ["", f"## [{phase}](visual-evidence/{phase}.jpg)", ""]
+        for field, check in (scene["graphics"] or {}).items():
+            result = "passed" if check["passed"] else "failed"
+            lines.append(f"- {field.replace('_', ' ')} ({result}) {check['evidence']}")
+        lines.extend(f"- {error}" for error in scene["errors"])
     if report.get("approved_scene"):
         lines.append(f"- [Approved representative scene](visual-evidence/{report['approved_scene']}.jpg)")
     visual = report.get("gates", {}).get("visual_quality", {})
     if visual.get("comparison"):
         lines += ["", "## Final visual comparison", "", f"[Delivered frames and references]({visual['comparison']})",
                   "", visual["critique"]["summary"]]
+    for field, check in (visual.get("critique", {}).get("graphics") or {}).items():
+        result = "passed" if check["passed"] else "failed"
+        lines.append(f"- {field.replace('_', ' ')} ({result}) {check['evidence']}")
     for review in [visual.get("critique", {}), report.get("gates", {}).get("gameplay_quality", {})]:
         for item in review.get("verdicts", []):
             lines.append(f"- {item['title']} ({item['aspect']}) {item['verdict']} — {item['evidence']}")

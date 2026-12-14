@@ -113,6 +113,7 @@ async function main() {
     await page.setContent(content(entry).toString('utf8'), {waitUntil: 'load'});
     let index = 0;
     const drawn = new Set();
+    const regions = {};
     async function snapshot(name) {
       if (omitted) {
         await page.evaluate(url => {
@@ -124,6 +125,28 @@ async function main() {
         }, omitted);
         await page.screenshot({path: '.agentic/out/probe-' + name});
         return;
+      }
+      if (request.sceneRegions) {
+        regions[name] = await page.evaluate(() => {
+          const ui = 'aside,nav,header,footer,[role=complementary],[role=navigation],[data-scene-ui]';
+          function rect(el) {
+            const r = el.getBoundingClientRect();
+            return [Math.max(0, Math.ceil(r.left)), Math.max(0, Math.ceil(r.top)),
+              Math.min(innerWidth, Math.floor(r.right)), Math.min(innerHeight, Math.floor(r.bottom))];
+          }
+          const area = ([x,y,r,b]) => Math.max(0,r-x) * Math.max(0,b-y);
+          const visible = el => el.checkVisibility({opacityProperty:true, visibilityProperty:true});
+          // Prefer the playfield, never the page or a separate canvas used as a minimap.
+          const candidates = selector => Array.from(document.querySelectorAll(selector))
+            .filter(el => visible(el) && !el.closest(ui) && area(rect(el)))
+            .sort((a,b) => area(rect(b)) - area(rect(a)));
+          const root = candidates('[data-scene-root]')[0] || candidates('canvas')[0];
+          if (!root) return null;
+          const exclude = Array.from(document.querySelectorAll(ui + ',img'))
+            .filter(el => visible(el) && (!el.matches('img') || !root.contains(el)))
+            .map(rect).filter(box => area(box));
+          return {box:rect(root), exclude};
+        });
       }
       await page.screenshot({path: '.agentic/out/' + name});
       const images = await page.evaluate(() => [...window.__gameReviewDrawn,
@@ -140,6 +163,7 @@ async function main() {
     }
     if (scriptError) throw scriptError;
     if (omitted) return;
+    if (request.sceneRegions) fs.writeFileSync('.agentic/out/scene-regions.json', JSON.stringify(regions));
     for (const value of drawn) {
       if (!value || !value.startsWith(origin + '/')) continue;
       const file = path.join(root, decodeURIComponent(new URL(value).pathname));

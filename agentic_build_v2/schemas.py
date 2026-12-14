@@ -164,6 +164,7 @@ class PlanCheckResult(StrictSchema):
     approved: bool
     visual_quality_required: bool = False
     issues: list[PlanIssue] = Field(default_factory=list, max_length=30)
+    unsupported_rendering_constraints: list[str] = Field(default_factory=list, max_length=8)
     is_game: bool = False
     modeled_game_assets: bool = False
     browser_replay: dict[str, Any] | None = None
@@ -186,11 +187,35 @@ class ArtResearchQueries(StrictSchema):
         return cleaned
 
 
+class MockupDraft(StrictSchema):
+    svg: str = Field(min_length=1, max_length=60000)
+
+
+class VisualCheck(StrictSchema):
+    passed: bool
+    evidence: str = Field(min_length=1, max_length=600)
+
+
+class LayoutReview(StrictSchema):
+    perspective: VisualCheck
+    composition: VisualCheck
+    relative_scale: VisualCheck
+
+
+class GraphicsReview(LayoutReview):
+    materials: VisualCheck
+    lighting: VisualCheck
+    detail: VisualCheck
+    depth: VisualCheck
+    coherence: VisualCheck
+
+
 class VisualCritiqueResult(StrictSchema):
     """Structured multimodal visual critique comparing rendered gameplay frames against references."""
     keep: Literal["candidate", "prior"] = "candidate"
     status: Literal["ready", "refine"] = "refine"
     shape_ready: bool = True
+    graphics: GraphicsReview | None = None
     summary: str = Field(min_length=1, max_length=3000)
     priorities: list[str] = Field(default_factory=list, max_length=6)
     visual_issues: list[str] = Field(default_factory=list, max_length=12)
@@ -328,6 +353,7 @@ class WorkflowState(BaseModel):
     browser_replay: dict[str, Any] | None = None
     replay_corrected: bool = False
     planning_mockup_image: dict[str, Any] | None = None
+    mockup_review: dict[str, Any] | None = None
     reference_images: list[dict[str, Any]] = Field(default_factory=list)
     art_research: list[dict[str, Any]] = Field(default_factory=list)
     visual_quality_required: bool = False

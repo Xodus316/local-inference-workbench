@@ -21,6 +21,9 @@ from agentic_build_v2.schemas import (
     PlanCheckResult,
     PlanIssue,
     PlannerDocQueries,
+    GraphicsReview,
+    LayoutReview,
+    MockupDraft,
     ReferenceBrief,
     ReferenceReview,
     ReviewFinding,
@@ -56,6 +59,11 @@ def _make_config(
         plugin=plugin,
         skip_review_for_localized=skip_review_localized,
     )
+
+
+def passing_visual_review(schema=GraphicsReview):
+    return schema(**{k: {"passed": True, "evidence": f"{k} meets the target in the opening view"}
+                     for k in schema.model_fields})
 
 
 class TestAgenticBuildV2(unittest.TestCase):
@@ -1095,7 +1103,8 @@ class TestAgenticBuildV2(unittest.TestCase):
         def fake_capture(run_dir, workspace, runner, phase, replay, **kwargs):
             rec = game_art_loop.retain_png(run_dir, phase, "frame-1.png", "Opening", tiny_png)
             art_assets = {
-                name: {"file": f"web/assets/{name}.png", "sha256": "a" * 64, "drawn": True, "loaded": True}
+                name: {"file": f"web/assets/{name}.png", "sha256": "a" * 64, "drawn": True, "loaded": True,
+                       "scene_frames": {"frame-1.png": {"pixels": 4000}}}
                 for name in ("galaxy", "vorcha") if (workspace / f"web/assets/{name}.png").is_file()
             }
             return {
@@ -1118,12 +1127,17 @@ class TestAgenticBuildV2(unittest.TestCase):
                                     evidence="Subject is legible at normal scale in the opening frame.")
 
         def critic_handler(ctx):
+            if ctx["schema"] is MockupDraft:
+                return MockupDraft(svg='<svg width="400" height="240"><rect width="50" height="50"/></svg>')
+            if ctx["schema"] is LayoutReview:
+                return passing_visual_review(LayoutReview)
             if ctx["schema"] is ReferenceReview:
                 return {"decisions": [{"image_id": "I1", "verdict": "verified", "evidence": "Distinct dashboard layout"}]}
             if "scene-1" in str(ctx["messages"]):
                 return VisualCritiqueResult(status="refine", summary="Silhouette too small")
             if "scene-2" in str(ctx["messages"]):
-                return VisualCritiqueResult(status="ready", summary="Scene approved", verdicts=[comparison])
+                return VisualCritiqueResult(status="ready", summary="Scene approved", verdicts=[comparison],
+                                            graphics=passing_visual_review())
             if "first-playable" in str(ctx["messages"]):
                 return VisualCritiqueResult(keep="candidate", status="ready", summary="The captured subject matches the reference")
             critique_calls.append("called")
@@ -1135,7 +1149,7 @@ class TestAgenticBuildV2(unittest.TestCase):
             if n == 3:  # shape-refined -> shape ready, move to revision
                 return VisualCritiqueResult(keep="candidate", status="refine", shape_ready=True, summary="Shape good; polish HUD", priorities=["Polish HUD"])
             return VisualCritiqueResult(keep="candidate", status="ready", shape_ready=True,
-                                        summary="Visuals ready!", verdicts=[comparison])
+                                        summary="Visuals ready!", verdicts=[comparison], graphics=passing_visual_review())
 
         def planner_handler(ctx):
             if ctx["schema"] is PlannerDocQueries:
@@ -1234,6 +1248,8 @@ class TestAgenticBuildV2(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(game_art_loop, "capture_gameplay", side_effect=fake_capture),
+            mock.patch.object(game_art_loop, "capture_mockup", side_effect=lambda root, *args, **kw:
+                              game_art_loop.retain_png(root, "planning", "plan.png", "Mockup", tiny_png)),
             mock.patch.object(game_art_loop, "research_visual_references", side_effect=fake_research),
         ):
             researcher = mock.Mock()
@@ -1260,6 +1276,8 @@ class TestAgenticBuildV2(unittest.TestCase):
             self.assertEqual(steps.count("scene_assets"), 2)
             self.assertLess(steps.index("scene_assets"), steps.index("implement"))
             self.assertEqual(state.approved_scene, "scene-2")
+            self.assertTrue(state.report["mockup_review"]["passed"])
+            self.assertEqual(sum(c.get("schema") == "LayoutReview" for c in llm.calls), 1)
             self.assertTrue(state.report["gates"]["visual_quality"]["passed"])
             self.assertEqual(state.visual_evidence["final-visual"]["revision"], state.head)
             self.assertTrue(state.report["gates"]["gameplay_quality"]["passed"])
@@ -1380,6 +1398,11 @@ class TestAgenticBuildV2(unittest.TestCase):
             state.visual_quality_required = True
             state.vision_verified = True
             state.tier = "localized"
+            from PIL import Image
+            import io
+            buf = io.BytesIO()
+            Image.new("RGB", (200, 200), "blue").save(buf, format="PNG")
+            state.planning_mockup_image = game_art_loop.retain_png(run.dir, "planning", "plan.png", "Mockup", buf.getvalue())
             run.step_implement(state)
             self.assertEqual(state.next_step, "scene_assets")
             self.assertEqual(state.counters["implement"], 0)
@@ -1390,6 +1413,7 @@ class TestAgenticBuildV2(unittest.TestCase):
                 return ev
             with (
                 mock.patch.object(run, "_tool_session"),
+                mock.patch.object(run, "_approve_mockup"),
                 mock.patch.object(run, "run_own_gates", return_value=(True, "", None)),
                 mock.patch.object(run, "_capture_art_phase", side_effect=capture),
                 mock.patch.object(run, "_critique_visuals", return_value=critique),
@@ -1404,7 +1428,12 @@ class TestAgenticBuildV2(unittest.TestCase):
                 self.assertIsNone(state.selected_art_phase)
                 self.assertFalse(run._final_visual_gate(state)["passed"])
                 critique.status = "ready"
+                self.assertFalse(run._final_visual_gate(state)["passed"])
+                critique.graphics = passing_visual_review()
                 self.assertTrue(run._final_visual_gate(state)["passed"])
+                critique.graphics.relative_scale.passed = False
+                self.assertFalse(run._final_visual_gate(state)["passed"])
+                critique.graphics.relative_scale.passed = True
                 state.art_subjects = ["missing"]
                 self.assertFalse(run._final_visual_gate(state)["passed"])
         self.assertTrue(game_art_loop.validate_art_checkpoint({"assets": {"icon": {"drawn": False}}}))
@@ -1441,6 +1470,12 @@ for (const [name, x] of [["main", 150], ["hidden", 1200], ["unused", 20]]) {
             observed = evidence["art"]["assets"]
             self.assertTrue(observed["main"]["visible_frames"])
             self.assertTrue(observed["dom"]["visible_frames"])
+            self.assertEqual(observed["main"]["scene_frames"]["frame-1.png"]["pixels"], 90 * 80)
+            self.assertFalse(observed["dom"]["scene_frames"])
+            self.assertTrue(game_art_loop.validate_art_checkpoint(
+                {"assets": {"dom": observed["dom"]}}, require_scene=True))
+            self.assertFalse(game_art_loop.validate_art_checkpoint(
+                {"assets": {"main": observed["main"]}}, require_scene=True))
             self.assertTrue(observed["hidden"]["drawn"])
             self.assertFalse(observed["hidden"]["visible_frames"])
             self.assertTrue(observed["unused"]["loaded"])
