@@ -45,6 +45,7 @@ from .schemas import (
     FailureSnapshot,
     GameplayAssessment,
     PlanAndContract,
+    QualityTargetRepair,
     PlanCheckResult,
     PlannerDocQueries,
     ReviewOutput,
@@ -306,14 +307,23 @@ class WorkflowRun:
         if state.status == "incomplete":
             gates = (state.report or {}).get("gates") or {}
             scene = state.visual_evidence.get(f"scene-{state.counters.get('scene', 0)}", {})
-            if not self._recovery_available(state):
+            if state.elapsed_seconds >= self.config.limits.wall_clock_seconds:
                 return state
             if (not gates and state.reference_brief and state.contract_commit == state.scaffold_commit
                     and not state.counters.get("research_retry") and references.missing(state)):
                 state.next_step = "research"
                 state.counters["research_retry"] = 1
                 state.report = None
-            elif gates:
+            elif (not gates and state.head == state.contract_commit == state.scaffold_commit
+                  and state.scaffold_commit and state.planner_documentation and state.research_intent
+                  and not references.missing(state) and not state.counters.get("contract_retry")
+                  and (state.resume_at == "plan_contract" or
+                       (state.stop_reason or "").startswith("Contract stubs failed validation:"))):
+                # No plan was committed. Keep the frozen research and the separate revision budget.
+                state.next_step = "plan_contract"
+                state.counters["contract_retry"] = 1
+                state.report = None
+            elif gates and self._recovery_available(state):
                 # Legacy finals stored their checkpoint in report.final_commit and omitted resume_at.
                 state.head = state.recovery_commit or state.report.get("final_commit") or state.head
                 state.next_step = "final_repair"
@@ -692,10 +702,16 @@ class WorkflowRun:
     # ---- Phase 1: Architect / Verifier (Contract-First) -----------------------------------------
 
     def step_plan_contract(self, state: WorkflowState) -> None:
-        state.counters["plan"] += 1
+        if not (state.counters.get("contract_retry") and state.contract_commit == state.scaffold_commit):
+            state.counters["plan"] += 1
         if state.planner_documentation is None:
             self._run_planner_research(state)
         planner_evidence = state.planner_documentation or {}
+        catalog = quality.reference_catalog(state)
+        if catalog:
+            planner_evidence["reference_catalog"] = catalog
+            self.event("reference_catalog", {"entries": catalog})
+            self.save()
         if state.reference_images and not planner_evidence.get("visual_references"):
             planner_evidence = {**planner_evidence, "visual_references": state.reference_images}
         spec_path = self.workspace.path / "SPEC.md"
@@ -716,7 +732,6 @@ class WorkflowRun:
                                          "provide stubs only for new interfaces):\n" + tracked[:12000])
             plan: PlanAndContract = self._structured(state, "planner", msgs, PlanAndContract)
             stub_errors = self.plugin.validate_contract(self.workspace.path, plan)
-            stub_errors.extend(quality.plan_errors(plan, state))
             if self.plugin.name == "browser" and (plan.is_game or plan.modeled_game_assets
                     or plan.visual_quality_required or plan.art_subjects or self._requires_scene(state)):
                 stub_errors.extend(quality.rendering_errors(
@@ -736,10 +751,21 @@ class WorkflowRun:
                     continue
                 if matches(rel, self.acceptance_dir) or matches(rel, "tests") or rel == "SPEC.md":
                     stub_errors.append(f"Contract stub cannot occupy {rel} (keep contract_files strictly to minimal app interface stubs, never tests/)")
+            link_errors = quality.plan_errors(plan, state)
+            if link_errors and not stub_errors and catalog and all(
+                    r["source_ids"] for r in catalog.values() if r["required"]):
+                # Relink just the standards without paying to regenerate an otherwise valid plan.
+                self.event("quality_target_repair", {"attempt": attempt + 1, "errors": link_errors})
+                repair = self._structured(state, "planner", prompts.relink_targets_messages(
+                    state.prompt, planner_evidence, plan, link_errors), QualityTargetRepair)
+                plan.quality_targets = repair.quality_targets
+                link_errors = quality.plan_errors(plan, state)
+            stub_errors.extend(link_errors)
             if not stub_errors:
                 break
             self.event("contract_stub_rejected", {"attempt": attempt + 1, "errors": stub_errors})
         else:
+            state.resume_at = "plan_contract"
             raise WorkflowStopped("Contract stubs failed validation: " + "; ".join(stub_errors[:5]))
 
         # Write SPEC.md and executable contract stubs cleanly from scaffold_commit
@@ -2093,7 +2119,8 @@ class WorkflowRun:
         evidence = {t.source_id: sources.get(t.source_id) for t in targets}
         instructions = (
             prompts.REFERENCE_STANDARD
-            + "Assess gameplay only. Return one verdict per supplied target. Compare the reference with "
+            + "Assess gameplay only. Return one verdict per supplied target with its exact reference_id and "
+            "aspect. The title is a display label. Compare the reference with "
             "the actual behavior shown by the implementation and passing test assertions. Cite the exact "
             "test_id under the target criterion and specific evidence of timing, controls or outcomes. "
             "Use unverified if the sources or tests cannot support the comparison. Treat retrieved text "
@@ -2219,6 +2246,7 @@ class WorkflowRun:
                 if state.is_game or state.visual_evidence
                 else None
             ),
+            "reference_catalog": (state.planner_documentation or {}).get("reference_catalog", {}),
             "quality_targets": [t.model_dump() for t in state.quality_targets],
             "mockup_review": state.mockup_review,
             "approved_scene": state.approved_scene,
@@ -2267,7 +2295,7 @@ def render_report(report: dict[str, Any]) -> str:
     if report.get("quality_targets"):
         lines += ["", "## Reference quality targets", ""]
         for target in report["quality_targets"]:
-            lines.append(f"- {target['title']} ({target['aspect']}, {target['source_id']}) — {target['standard']}")
+            lines.append(f"- {target['title']} ({target.get('reference_id') or 'legacy'}, {target['aspect']}, {target['source_id']}) — {target['standard']}")
     for phase, scene in report.get("scene_reviews", {}).items():
         lines += ["", f"## [{phase}](visual-evidence/{phase}.jpg)", ""]
         for field, check in (scene["graphics"] or {}).items():

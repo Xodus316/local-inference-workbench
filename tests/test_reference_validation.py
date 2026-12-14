@@ -7,9 +7,12 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from agentic_build_v2 import game_art_loop as art, references
+from agentic_build_v2 import game_art_loop as art, quality, references
 from agentic_build_v2.engine import WorkflowRun, WorkflowStopped
-from agentic_build_v2.schemas import PlannerDocQueries, ReferenceBrief, ReferenceReview, VisualSubject
+from agentic_build_v2.schemas import (
+    PlanAndContract, PlannerDocQueries, QualityTargetRepair, QualityVerdict,
+    ReferenceBrief, ReferenceReview, VisualSubject,
+)
 from test_agentic_build_v2 import _make_config
 
 
@@ -34,6 +37,66 @@ class TestReferenceValidation(unittest.TestCase):
             rec = art.retain_png(self.root, "research", name + ".png", name, png(color))
             rec.update(subject=name, source="https://example.org/" + name)
             self.state.art_research.append(rec)
+
+    def linked_plan(self):
+        self.state.research_intent = PlannerDocQueries(references=[
+            dict(title="Atlas", aspect="art"), dict(title="Atlas", aspect="gameplay"),
+        ])
+        self.state.planner_documentation["sources"] = [
+            {"url": "https://example.org/guide", "title": "Atlas guide"},
+            {"url": "https://example.org/info", "title": "Luna guide"},
+        ]
+        return PlanAndContract(
+            goal="Example", stack_and_constraints="Browser", public_interface="web/index.html",
+            acceptance_criteria=[dict(id="AC-1", description="Move", observable_check="Position")],
+            quality_targets=[
+                dict(reference_id="R1", title="Atlas map design", aspect="art", source_id="I1", standard="Grid"),
+                dict(reference_id="R2", title="Controls", aspect="gameplay", source_id="D1",
+                     standard="Drag to move", criterion="AC-1"),
+                dict(reference_id="R3", title="Luna silhouette", aspect="art", source_id="I2", standard="Shape"),
+            ],
+        )
+
+    def test_display_labels_do_not_change_links_or_bypass_validation(self):
+        plan = self.linked_plan()
+        self.assertEqual(quality.plan_errors(plan, self.state), [])
+        for n, changes in [(0, dict(reference_id="R9")), (0, dict(source_id="I2")),
+                           (0, dict(aspect="gameplay")), (1, dict(source_id="D2")),
+                           (1, dict(criterion="AC-9")), (2, dict(reference_id="R1"))]:
+            broken = plan.model_copy(deep=True)
+            broken.quality_targets[n] = broken.quality_targets[n].model_copy(update=changes)
+            self.assertTrue(quality.plan_errors(broken, self.state), changes)
+        verdict = QualityVerdict(reference_id="R1", title="Framing", aspect="art",
+                                 evidence="Opening frame shows a grid", verdict="matches")
+        self.assertFalse(quality.assessment_errors(plan.quality_targets[:1], [verdict]))
+        self.assertTrue(quality.assessment_errors(plan.quality_targets[:1], [verdict, verdict]))
+        verdict.reference_id = "R3"
+        self.assertTrue(quality.assessment_errors(plan.quality_targets[:1], [verdict]))
+        plan.quality_targets.pop(1)
+        self.assertTrue(quality.plan_errors(plan, self.state))
+
+    def test_resume_relinks_only_targets_without_repeating_research(self):
+        plan = self.linked_plan()
+        repair = QualityTargetRepair(quality_targets=plan.quality_targets)
+        plan.quality_targets = []
+        self.state.status = "incomplete"
+        self.state.next_step = "end"
+        self.state.counters["plan"] = 1
+        self.state.stop_reason = "Contract stubs failed validation: Missing art quality target"
+        self.run.save()
+        self.run.config.skip_plan_check = True
+        self.run.config.approve_plan = True
+        with patch.object(self.run, "_run_planner_research") as research, \
+             patch.object(self.run.plugin, "validate_contract", return_value=[]), \
+             patch.object(self.run, "_structured", side_effect=[plan, repair]) as model:
+            result = self.run.execute()
+        research.assert_not_called()
+        self.assertEqual(result.status, "awaiting_approval", result.error)
+        self.assertIn("reference_catalog", str(model.call_args_list[0]))
+        self.assertEqual(result.counters["contract_retry"], 1)
+        self.assertEqual(result.counters["plan"], 1)
+        self.assertEqual(result.recovery_attempts, 0)
+        self.assertEqual(len(result.quality_targets), 3)
 
     def test_search_ignores_misleading_query_and_repeated_pixels(self):
         self.assertTrue(references.identity_match("D'Arc", "D-Arc Model"))

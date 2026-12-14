@@ -25,6 +25,12 @@ When a brief names a game as a positive reference, the workflow aims to **match 
 
 Research records each title and aspect. The plan links gameplay targets to retrieved documents and observable acceptance criteria, and art targets to supplied or retrieved images. Missing sources, targets or criteria block the plan. The final gameplay reviewer checks the implementation and the passing tests against the cited material. Each verdict must cite a passing test for the corresponding criterion. A below-target, missing or unverified verdict prevents completion.
 
+### Linking research to quality targets
+
+The host assigns each reference and aspect a stable ID within the run, such as R1 for appearance and R2 for gameplay. The planner receives these IDs with the eligible document or image numbers. The display title can describe the target in more detail. A supporting image can have its own optional standard, but cannot satisfy a required benchmark. Gameplay still needs a matching document and an observable acceptance criterion. Reviewers return the same reference IDs with their evidence.
+
+If the rest of the plan is valid, the planner can correct just the target links. When contract validation stops before the first plan commit, one explicit resume can reuse complete research without spending a plan revision or final repair attempt. Older checkpoints with unambiguous exact title and aspect pairs remain readable.
+
 ### Validating visual references
 
 When public image research is enabled, the planner checks the original brief against retrieved material and lists the public subjects that need separate references. A benchmark named for appearance needs its own image. Both the initial search suggestions and the independent subject searches are available for retrieval. Missing coverage stops planning. One research resume can retry just the missing subjects, preserving the other records and the final repair budget. The host checks each candidate against publisher metadata or URL paths, ignores query strings and generated labels, and skips repeated image content. Factual gameplay citations must identify the work. Supplied images stay local.

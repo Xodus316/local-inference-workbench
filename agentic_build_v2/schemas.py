@@ -29,13 +29,22 @@ class ReferenceAspect(StrictSchema):
     aspect: Literal["art", "gameplay"]
 
 
-class QualityTarget(ReferenceAspect):
+class ReferenceLink(ReferenceAspect):
+    # Older checkpoints predate reference IDs. Never override an explicit ID using the label.
+    reference_id: str = Field(default="", max_length=20)
+
+
+class QualityTarget(ReferenceLink):
     standard: str = Field(min_length=1, max_length=800)
     source_id: str = Field(min_length=1, max_length=20)
     criterion: str = Field(default="", max_length=20)
 
 
-class QualityVerdict(ReferenceAspect):
+class QualityTargetRepair(StrictSchema):
+    quality_targets: list[QualityTarget] = Field(max_length=12)
+
+
+class QualityVerdict(ReferenceLink):
     verdict: Literal["below", "matches", "exceeds", "unverified"]
     evidence: str = Field(min_length=1, max_length=1200)
     test_id: str = Field(default="", max_length=500)
@@ -127,7 +136,8 @@ class PlanAndContract(StrictSchema):
         if self.quality_targets:
             lines += ["## Reference quality targets", ""]
             for target in self.quality_targets:
-                lines.append(f"- {target.title} ({target.aspect}, {target.source_id}) "
+                prefix = f"{target.reference_id}, " if target.reference_id else ""
+                lines.append(f"- {target.title} ({prefix}{target.aspect}, {target.source_id}) "
                              f"match or exceed {target.standard} {target.criterion}".rstrip())
             lines.append("")
         if self.art_subjects:
