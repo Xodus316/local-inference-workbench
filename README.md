@@ -19,7 +19,9 @@ Set `roles.fast_primary` in your configuration to a completion model installed i
 
 Ollama is the default backend. The optional [Strata backend](docs/strata.md) and [llama.cpp backend](docs/llama-cpp.md) require a pre-launched loopback server and immutable runtime, model, template, path and configuration fingerprints. Prepared approvals are invalidated if the observed backend identity changes. llama.cpp supports a native non-thinking profile with explicit host launch verification and slot cleanup checks.
 
-## Latest end-to-end result
+## Recent development and test results
+
+In the December 11–14 local Agentic Build v2 trials, one Starship build passed all 18 acceptance tests while code review still found two issues. A later workflow checked a representative scene before full implementation. Its second attempt passed six of eight visual checks, but ship materials and detail fell short. [What changed and where five Starship trials stopped](docs/development-summary-2026-12-14.md)
 
 The December 6 General coding test summary covers the Snake screening, Commerce finalists, Qwen4 engine and client trials, and the follow-up Seal2 pilot. Seal2 fixed all five matched Commerce repairs at 182.42 output tokens/s. Qwen4-opt fixed four at 69.73 and HyperQwen fixed two at 84.41. [Cumulative test summary and selected workflow](docs/general-coding-test-summary-2026-12-06.md)
 
