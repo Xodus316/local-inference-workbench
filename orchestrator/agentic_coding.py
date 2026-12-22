@@ -61,12 +61,13 @@ def profile_for_build(build):
 def prepare(runtime, request):
     if request.control_files or request.build_profile not in (None, "offline-project-reviewed-v1"):
         raise ValueError("Agentic Build uses the operator's configured project checks")
-    config = profile_for_build(runtime.config.build)
+    config = with_references(profile_for_build(runtime.config.build), request)
     if isinstance(config, v2_profiles.Config):
-        if config.sandbox.kind == "docker" and config.sandbox.image:
-            image = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", config.sandbox.image],
-                                   text=True, capture_output=True, timeout=30, check=True)
-            config = config.model_copy(update={"sandbox": config.sandbox.model_copy(update={"image": image.stdout.strip()})})
+        if config.sandbox.kind != "docker" or config.sandbox.gate_network != "none":
+            raise ValueError("Workbench General requires an offline Docker profile. Use the CLI for trusted local execution.")
+        image = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", config.sandbox.image],
+                               text=True, capture_output=True, timeout=30, check=True)
+        config = config.model_copy(update={"sandbox": config.sandbox.model_copy(update={"image": image.stdout.strip()})})
         bundle = {
             "mode": "build",
             "request": request.model_dump(),
@@ -82,7 +83,6 @@ def prepare(runtime, request):
         with runtime.management:
             return runtime.store.get(runtime.store.create(bundle))
 
-    config = with_references(config, request)
     if config.sandbox.kind != "docker" or config.agent.kind != "opencode":
         raise ValueError("The Workbench service requires a Docker/OpenCode Agentic Build v1 profile")
     image = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", config.sandbox.image],
@@ -97,8 +97,12 @@ def prepare(runtime, request):
 
 
 def with_references(config, request):
-    if isinstance(config, v2_profiles.Config):
+    if not getattr(request, "visual_references", None):
         return config
+    if isinstance(config, v2_profiles.Config):
+        refs = [r.model_dump() if hasattr(r, "model_dump") else r for r in request.visual_references]
+        art = config.game_art.model_copy(update={"visual_references": [*refs, *config.game_art.visual_references][:3]})
+        return config.model_copy(update={"game_art": art})
     if request.visual_references:
         return v1_profiles.Config.model_validate({**config.model_dump(), "visual_references":
             [*config.visual_references, *request.visual_references]})
@@ -163,6 +167,8 @@ def delivery(run, head):
 
 def _execute_v2(runtime, run_id, bundle):
     config = v2_profiles.Config.model_validate(bundle["agentic_build_v2"])
+    if config.sandbox.kind != "docker" or config.sandbox.gate_network != "none":
+        raise ValueError("This approval requires a new run prepared with an offline Docker profile.")
     directory = runtime.store.directory / "agentic-build" / run_id
     prompt = prompt_for(bundle["request"])
     if directory.exists():

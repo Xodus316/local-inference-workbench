@@ -81,6 +81,29 @@ class AgenticGeneralApiTests(unittest.TestCase):
             finally:
                 runtime.close()
 
+    def test_only_eligible_legacy_final_failures_offer_service_resume(self):
+        row = {"status": "failed", "approved": True,
+               "bundle": {"agentic_build_v2": {"sandbox": {"kind": "docker", "gate_network": "none"}}},
+               "result": {"output": {"report": {"status": "incomplete", "gates": {"acceptance": {"passed": False}}}}}}
+        self.assertTrue(Runtime.can_resume(row))
+        row["result"]["output"]["report"]["recovery_attempts"] = 1
+        self.assertFalse(Runtime.can_resume(row))
+        self.assertFalse(Runtime.can_resume({**row, "bundle": {}, "result": {"output": "unrelated"}}))
+
+    def test_service_rejects_local_and_networked_profiles(self):
+        from orchestrator.agentic_coding import prepare, profile
+        default = profile(AgenticCodingConfig())
+        self.assertEqual((default.sandbox.kind, default.sandbox.image, default.sandbox.gate_network),
+                         ("docker", "python:3.12-slim", "none"))
+        request = SimpleNamespace(control_files=[], build_profile=None)
+        runtime = SimpleNamespace(config=SimpleNamespace(build=None))
+        for sandbox in ({"kind": "local", "allow_host_shell": True},
+                        {"kind": "docker", "image": "test", "gate_network": "bridge"}):
+            config = type(default).model_validate({**default.model_dump(), "sandbox": sandbox})
+            with self.subTest(sandbox=sandbox), patch("orchestrator.agentic_coding.profile_for_build", return_value=config):
+                with self.assertRaisesRegex(ValueError, "offline Docker"):
+                    prepare(runtime, request)
+
     def test_default_general_coding_uses_v2_with_plan_approval_and_delivery(self):
         """Empty build.general_coding defaults to agentic-build-v2 and runs prepare -> approve -> resume -> deliver."""
         from agentic_build_v2.config import Commands, Config as V2Config, Limits, ModelProfile, PlannerResearchConfig, Sandbox, TwoModelRoles
@@ -104,7 +127,7 @@ class AgenticGeneralApiTests(unittest.TestCase):
                 acceptance="{python} .agentic/tools/junit_unittest.py tests/acceptance {junit}",
                 acceptance_dir="tests/acceptance",
             ),
-            sandbox=Sandbox(kind="local", allow_host_shell=True),
+            sandbox=Sandbox(kind="docker", image="python:3.12-slim"),
             limits=Limits(review_rounds=1),
             planner_research=PlannerResearchConfig(enabled=False),
             approve_plan=True,
@@ -146,7 +169,8 @@ class AgenticGeneralApiTests(unittest.TestCase):
 
         class ScriptedV2Run(WorkflowRun):
             def __init__(self, directory, frozen):
-                super().__init__(directory, frozen, llm=llm)
+                from agentic_build_v2.runner import LocalRunner
+                super().__init__(directory, frozen, llm=llm, runner=LocalRunner())
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -155,7 +179,10 @@ class AgenticGeneralApiTests(unittest.TestCase):
             cfg = Config(build={"general_coding": {"workflow_config": str(profile_path)}})
             runtime = Runtime(root / "service", cfg)
             try:
-                row = runtime.prepare({"mode": "build", "prompt": "Build an adder"})
+                with patch("orchestrator.agentic_coding.subprocess.run",
+                           return_value=SimpleNamespace(stdout="sha256:" + "b"*64)):
+                    row = runtime.prepare({"mode": "build", "prompt": "Build an adder"})
+                self.assertEqual(row["bundle"]["agentic_build_v2"]["sandbox"]["image"], "sha256:" + "b"*64)
                 self.assertEqual(row["status"], "prepared")
                 self.assertIn("agentic_build_v2", row["bundle"])
                 self.assertEqual(row["bundle"]["backend"]["name"], "agentic-build-v2")

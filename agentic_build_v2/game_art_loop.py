@@ -18,10 +18,11 @@ import shutil
 from types import SimpleNamespace
 import urllib.parse
 import urllib.request
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from agentic_build import game_fit
 from agentic_build.game_evidence import check_png
@@ -89,15 +90,7 @@ def default_browser_replay(workspace: Path) -> dict[str, Any]:
         "entry": entry,
         "shots": [
             {"label": "Opening", "actions": [{"kind": "wait", "ms": 700}]},
-            {
-                "label": "Action",
-                "actions": [
-                    {"kind": "right", "x": 860, "y": 420},
-                    {"kind": "wait", "ms": 350},
-                    {"kind": "left", "x": 980, "y": 380},
-                    {"kind": "wait", "ms": 800},
-                ],
-            },
+            {"label": "Elapsed time", "actions": [{"kind": "wait", "ms": 1150}]},
             {
                 "label": "Follow-up",
                 "actions": [
@@ -125,9 +118,11 @@ def normalize_replay(raw: dict[str, Any] | None, workspace: Path) -> dict[str, A
         label = str(s.get("label") or f"Shot {idx}")[:60]
         actions = []
         for a in (s.get("actions") or [])[:8]:
-            if not isinstance(a, dict) or a.get("kind") not in valid_kinds:
+            if not isinstance(a, dict):
                 continue
-            kind = a["kind"]
+            kind = a.get("kind") or a.get("type")
+            if kind not in valid_kinds:
+                continue
             if kind == "wait":
                 ms = max(16, min(8000, int(a.get("ms") or 300)))
                 actions.append({"kind": "wait", "ms": ms})
@@ -162,6 +157,9 @@ def capture_mockup(run_dir: Path, workspace: Path, runner: Any, svg_text: str, t
     if not res.passed or not out_png.is_file():
         return None
     try:
+        with Image.open(out_png) as image:
+            if image.convert("RGB").getcolors(maxcolors=1) is not None:
+                return None
         return retain_png(run_dir, "planning", "plan.png", "Planning mockup", out_png.read_bytes())
     except Exception:
         return None
@@ -224,8 +222,6 @@ def _verify_blender_geometry(
             continue
         if path.suffix.lower() == ".blend":
             blend_models[key] = rel
-        else:
-            hashes[key] = _file_sha256(path)
     if blend_models:
         in_dir = workspace / ".agentic" / "in"
         out_file = workspace / ".agentic" / "out" / "geometry-result.json"
@@ -287,11 +283,13 @@ def _collect_art_checkpoint(
         if not local_p:
             continue
         row = seen.get(rel) if isinstance(seen.get(rel), dict) else {}
+        digest = _file_sha256(local_p)
+        loaded = row.get("sha256") == digest
         assets_result[key] = {
             "file": rel,
-            "sha256": row.get("sha256") or _file_sha256(local_p),
-            "drawn": row.get("drawn") is True,
-            "loaded": bool(row),
+            "sha256": digest,
+            "drawn": loaded and row.get("drawn") is True,
+            "loaded": loaded,
         }
 
     shapes = spec.get("geometry") if isinstance(spec.get("geometry"), dict) else {}
@@ -331,7 +329,6 @@ def _collect_art_checkpoint(
         "fit": fit_scores,
         "weakest_iou": game_fit.weakest(fit_scores),
     }
-    (out_dir / "art.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     return record
 
 
@@ -339,8 +336,10 @@ def validate_art_checkpoint(
     art_record: dict[str, Any] | None,
     *,
     require_modeled: bool = False,
+    subjects: list[str] | None = None,
     prior_geometry: dict[str, str] | None = None,
     lock_geometry: bool = False,
+    require_scene: bool = False,
 ) -> list[str]:
     """Validate that modeled games actually use Blender .blend models, drawn runtime PNGs, and studies."""
     errors: list[str] = []
@@ -349,27 +348,40 @@ def validate_art_checkpoint(
     geometry = rec.get("geometry") or {}
     studies = rec.get("studies") or []
 
+    missing = sorted(set(subjects or []) - assets.keys())
+    if missing:
+        errors.append("Missing required runtime assets: " + ", ".join(missing))
+    invisible = [key for key, asset in assets.items() if asset.get("drawn") and asset.get("visible_frames") == []]
+    if invisible:
+        errors.append("No visible frame changed when hiding these assets: " + ", ".join(invisible))
+    if require_scene:
+        absent = [key for key, asset in assets.items() if not asset.get("scene_frames")]
+        if absent:
+            errors.append("No verified pixels inside the main playfield for: " + ", ".join(absent)
+                          + ". Render the registered artwork in play. Sidebar and study images do not count.")
+    not_drawn = [key for key, asset in assets.items() if not asset.get("drawn")]
+    if not_drawn:
+        errors.append(
+            "Registered assets were NOT drawn on screen during gameplay capture: "
+            + ", ".join(not_drawn)
+            + ". Load and display each registered image in the real scene using its entry-relative URL."
+        )
     if require_modeled:
         if not assets:
             errors.append(
                 "game-art.json must register rendered runtime sprite/image assets in `assets` "
-                "(e.g. `{\"assets\": {\"galaxy\": \"web/assets/galaxy-sheet.png\", ...}}`)."
+                "(e.g. `{\"assets\": {\"subject\": \"web/assets/subject-sheet.png\", ...}}`)."
             )
-        else:
-            not_drawn = [k for k, v in assets.items() if not v.get("drawn")]
-            if not_drawn:
-                errors.append(
-                    "Registered assets were NOT drawn on screen during gameplay capture: "
-                    + ", ".join(not_drawn)
-                    + ". Load each PNG via `new Image()` (`HTMLImageElement`) from `web/assets/` and render it with `ctx.drawImage(img, ...)`."
-                )
         if not geometry:
             errors.append(
                 "game-art.json must include verified Blender `.blend` models in `geometry` "
-                "(e.g. `{\"geometry\": {\"galaxy\": \"assets/models/galaxy.blend\", ...}}`) — "
+                "(e.g. `{\"geometry\": {\"subject\": \"assets/models/subject.blend\", ...}}`) â€” "
                 "do NOT fall back to 2D-only Canvas polygons when Blender 3D modeling is required."
             )
         else:
+            missing_geometry = sorted(set(subjects or []) - geometry.keys())
+            if missing_geometry:
+                errors.append("Missing verified .blend geometry for: " + ", ".join(missing_geometry))
             orphan_geo = sorted(set(geometry.keys()) - set(assets.keys()))
             if orphan_geo:
                 errors.append(
@@ -437,6 +449,64 @@ def build_contact_sheet(run_dir: Path, phase: str, groups: list[tuple[str, list[
     return target, "\n".join(legend)
 
 
+def _scene_difference(original: Path, probe: Path, region: dict | None) -> dict | None:
+    """Measure the actual contribution of an asset, excluding panels and unrelated DOM images."""
+    if not region:
+        return None
+    with Image.open(original) as before, Image.open(probe) as after:
+        diff = ImageChops.difference(before.convert("RGB"), after.convert("RGB"))
+    for box in region["exclude"]:
+        diff.paste((0, 0, 0), tuple(box))
+    x, y, right, bottom = region["box"]
+    scene = diff.crop((x, y, right, bottom))
+    r, g, b = scene.split()
+    mask = ImageChops.lighter(ImageChops.lighter(r, g), b)
+    bounds = mask.getbbox()
+    if bounds is None:
+        return None
+    pixels = scene.width * scene.height - mask.histogram()[0]
+    return {"pixels": pixels, "bounds": list(bounds), "playfield": [right - x, bottom - y],
+            "area_fraction": round(pixels / (scene.width * scene.height), 6)}
+
+
+def _verify_visible_assets(
+    workspace: Path, runner: Any, replay: dict[str, Any],
+    assets: dict[str, Any], images: list[dict[str, Any]], timeout: int,
+) -> None:
+    """A loaded image can be drawn offscreen, fully transparent or covered by another layer."""
+    paths = dict.fromkeys(item["file"] for item in assets.values() if item["drawn"])
+    request = workspace / ".agentic/in/replay.json"
+    out = workspace / ".agentic/out"
+    try:
+        regions = json.loads((out / "scene-regions.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ArtCaptureError("Missing or invalid browser playfield evidence.") from exc
+    changed: dict[str, list[str]] = {}
+    contributions = {}
+    for path in paths:
+        for image in images:
+            (out / ("probe-" + Path(image["path"]).name)).unlink(missing_ok=True)
+        request.write_text(json.dumps({**replay, "omitImage": path}), encoding="utf-8")
+        result = runner.run("node .agentic/in/game_capture.cjs", workspace, timeout)
+        if not result.passed:
+            raise ArtCaptureError(f"Visibility check failed for {path}: {result.output[-500:]}")
+        changed[path] = []
+        contributions[path] = {}
+        for image in images:
+            frame = Path(image["path"]).name
+            probe = out / ("probe-" + frame)
+            if not probe.is_file():
+                raise ArtCaptureError(f"Missing visibility probe for {path}: {frame}")
+            if _file_sha256(probe) != image["sha256"]:
+                changed[path].append(frame)
+                delta = _scene_difference(out / frame, probe, regions.get(frame))
+                if delta:
+                    contributions[path][frame] = delta
+    for asset in assets.values():
+        asset["visible_frames"] = changed.get(asset["file"], [])
+        asset["scene_frames"] = contributions.get(asset["file"], {})
+
+
 def capture_gameplay(
     run_dir: Path,
     workspace: Path,
@@ -452,13 +522,14 @@ def capture_gameplay(
     _install_capture_script(workspace)
     out_dir = workspace / ".agentic" / "out"
     (out_dir / "art-usage.json").unlink(missing_ok=True)
+    (out_dir / "scene-regions.json").unlink(missing_ok=True)
     labels = [(f"frame-{i}.png", shot["label"]) for i, shot in enumerate(replay["shots"], 1)]
     motion_labels = [(f"motion-{i}.png", f"+{i * 150} ms") for i in range(1, 7)]
     for name, _ in labels + motion_labels:
         (out_dir / name).unlink(missing_ok=True)
 
     (workspace / ".agentic" / "in" / "replay.json").write_text(
-        json.dumps({**replay, "artOverrides": {}}), encoding="utf-8",
+        json.dumps({**replay, "artOverrides": {}, "sceneRegions": True}), encoding="utf-8",
     )
     res = runner.run("node .agentic/in/game_capture.cjs", workspace, timeout)
     if not res.passed:
@@ -484,6 +555,10 @@ def capture_gameplay(
     art_record = _collect_art_checkpoint(
         run_dir, workspace, runner, phase, artist_image=artist_image, timeout=timeout,
     )
+    if phase != "first-playable" and art_record["assets"]:
+        _verify_visible_assets(workspace, runner, replay, art_record["assets"], images, timeout)
+    checkpoint = run_dir / "visual-evidence" / phase / "art.json"
+    checkpoint.write_text(json.dumps(art_record, indent=2), encoding="utf-8")
     return {
         "phase": phase,
         "images": main_images,
@@ -513,6 +588,7 @@ _REF_USER_AGENT = "local-inference-workbench/1.0 (+https://localhost)"
 _SKIP_IMAGE_TOKENS = (
     "logo", "icon", "favicon", "avatar", "sprite", "badge", "button",
     "banner", "spacer", "pixel", "placeholder", "doubleclick", "analytics",
+    "masthead", "header", "footer", "sidebar", "navigation",
     "site-logo", "wiki-wordmark", "fandom-logo", "social", "spinner",
 )
 
@@ -541,7 +617,7 @@ def _download_image_as_png(url: str, timeout: int = 12, referer: str | None = No
         with Image.open(io.BytesIO(raw)) as img:
             rgb = img.convert("RGB")
             w, h = rgb.size
-            if max(w, h) < 200 or min(w, h) < 96:
+            if max(w, h) < 200 or min(w, h) < 96 or max(w, h) > 4 * min(w, h):
                 return None
             # Reject flat blank/single-color placeholder images
             extrema = rgb.getextrema()
@@ -597,7 +673,39 @@ def _mediawiki_pageimage(page_url: str, timeout: int = 10) -> list[str]:
     return urls
 
 
-def _extract_page_images(page_url: str, timeout: int = 10) -> list[str]:
+class _ArticleImages(HTMLParser):
+    """Rank article illustrations, including full-size links on older gallery pages."""
+
+    def __init__(self, query: str):
+        super().__init__()
+        self.terms = {s for s in re.findall(r"[a-z0-9]+", query.lower()) if len(s) >= 3}
+        self.link = ""
+        self.candidates: list[tuple[int, str]] = []
+
+    def handle_starttag(self, tag, attrs):
+        fields = {k: v or "" for k, v in attrs}
+        if tag == "a":
+            self.link = fields.get("href", "")
+        elif tag == "meta" and (fields.get("property") or fields.get("name")) in ("og:image", "twitter:image"):
+            self.candidates.append((1, fields.get("content", "")))
+        elif tag == "img":
+            src = fields.get("data-src") or fields.get("src", "")
+            description = " ".join(fields.get(k, "") for k in ("alt", "title", "id", "class"))
+            if any(token in (src + " " + description).lower() for token in _SKIP_IMAGE_TOKENS):
+                return
+            linked = self.link if re.search(r"\.(png|jpe?g|webp)(?:$|[?#])", self.link, re.I) else ""
+            matches = self.terms.intersection(re.findall(r"[a-z0-9]+", (description + " " + src + " " + linked).lower()))
+            score = 2 * len(matches)
+            if linked:
+                self.candidates.append((score + 3, linked))
+            self.candidates.append((score, src))
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self.link = ""
+
+
+def _extract_page_images(page_url: str, timeout: int = 10, query: str = "") -> list[str]:
     """Safely extract candidate reference image URLs from a public web page (og:image + content <img>)."""
     candidates: list[str] = []
     # Try MediaWiki pageimages API first for clean infobox images (e.g. Memory Alpha, Wikipedia, Fandom)
@@ -618,21 +726,9 @@ def _extract_page_images(page_url: str, timeout: int = 10) -> list[str]:
     except Exception:
         return candidates
 
-    raw_urls: list[str] = []
-    # High-priority social/article primary images
-    for pattern in (
-        r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
-        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\']',
-    ):
-        raw_urls.extend(re.findall(pattern, raw_html, flags=re.IGNORECASE))
-    # Content <img> tags (prefer data-src / src on non-UI images)
-    for m in re.finditer(r'<img\b[^>]+>', raw_html, flags=re.IGNORECASE):
-        tag = m.group(0)
-        for attr in ("data-src", "src"):
-            am = re.search(rf'\b{attr}=["\']([^"\']+)["\']', tag, flags=re.IGNORECASE)
-            if am:
-                raw_urls.append(am.group(1))
-                break
+    parser = _ArticleImages(query)
+    parser.feed(raw_html)
+    raw_urls = [url for _, url in sorted(parser.candidates, key=lambda item: -item[0])]
 
     seen = set(candidates)
     for u in raw_urls:
@@ -674,10 +770,10 @@ def _search_exa_reference_images(query: str, limit: int = 4, timeout: int = 12) 
     seen_img: set[str] = set()
     for row in rows[:limit]:
         page_url = str(row.get("url") or "").strip()
-        title = str(row.get("title") or query).strip()[:100]
+        title = str(row.get("title") or "").strip()[:160]
         if not page_url.startswith(("http://", "https://")):
             continue
-        for img_url in _extract_page_images(page_url, timeout=min(timeout, 10)):
+        for img_url in _extract_page_images(page_url, timeout=min(timeout, 10), query=query):
             if img_url not in seen_img:
                 seen_img.add(img_url)
                 found.append((title, img_url, page_url))
@@ -713,7 +809,7 @@ def _search_wikimedia_images(query: str, limit: int = 3, timeout: int = 10) -> l
             if not mime.startswith("image/") or "svg" in mime:
                 continue
             img_url = info.get("thumburl") or info.get("url")
-            title = str(page.get("title") or query).replace("File:", "")[:100]
+            title = str(page.get("title") or "").replace("File:", "")[:160]
             if img_url:
                 found.append((title, img_url))
         return found
@@ -727,49 +823,47 @@ def research_visual_references(
     *,
     max_images: int = 3,
     timeout: int = 12,
+    subject: str = "",
+    excluded: set[str] | None = None,
+    audit: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Host-owned public visual reference fetcher (Exa public pages + Wikimedia fallback; sandbox stays offline)."""
     records: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
+    from .references import identity_match
+
+    def candidates(query):
+        yield from _search_exa_reference_images(query, limit=3, timeout=timeout)
+        for title, url in _search_wikimedia_images(query, limit=3, timeout=timeout):
+            yield title, url, ""
+
+    seen = set(excluded or ())
     for q in queries[:4]:
         if len(records) >= max_images:
             break
-        candidates = _search_exa_reference_images(q, limit=3, timeout=timeout)
-        fetched_for_query = False
-        for title, img_url, page_url in candidates:
-            if len(records) >= max_images or img_url in seen_urls:
+        downloads = 0
+        for title, img_url, page_url in candidates(q):
+            if img_url in seen:
+                continue
+            seen.add(img_url)
+            if subject and not identity_match(subject, title, page_url, img_url):
+                if audit is not None:
+                    audit.append(dict(subject=subject, query=q, source=img_url, page_url=page_url,
+                                      title=title, verdict="unconfirmed identity"))
+                continue
+            downloads += 1
+            if downloads > 6:
                 break
-            seen_urls.add(img_url)
-            png_bytes = _download_image_as_png(img_url, timeout=timeout, referer=page_url)
-            if png_bytes:
-                rec = retain_png(
-                    run_dir,
-                    "research",
-                    f"reference-{len(records) + 1}.png",
-                    f"{q}: {title}"[:120],
-                    png_bytes,
-                )
-                rec["source"] = img_url
-                records.append(rec)
-                fetched_for_query = True
-                break
-        if not fetched_for_query and len(records) < max_images:
-            for title, img_url in _search_wikimedia_images(q, limit=3, timeout=timeout):
-                if len(records) >= max_images or img_url in seen_urls:
-                    break
-                seen_urls.add(img_url)
-                png_bytes = _download_image_as_png(img_url, timeout=timeout)
-                if png_bytes:
-                    rec = retain_png(
-                        run_dir,
-                        "research",
-                        f"reference-{len(records) + 1}.png",
-                        f"{q}: {title}"[:120],
-                        png_bytes,
-                    )
-                    rec["source"] = img_url
-                    records.append(rec)
-                    break
+            data = _download_image_as_png(img_url, timeout=timeout, referer=page_url or None)
+            if not data:
+                continue
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in seen:
+                continue
+            seen.add(digest)
+            rec = retain_png(run_dir, "research", f"reference-{digest}.png", title or img_url[:120], data)
+            rec.update(source=img_url, page_url=page_url, title=title, query=q, subject=subject)
+            records.append(rec)
+            break
     return records
 
 
@@ -787,7 +881,7 @@ def collect_visual_frames(
     if state.reference_images:
         groups.append(("Reference", state.reference_images[:3]))
     if state.art_research:
-        groups.append(("Researched ref", state.art_research[:3]))
+        groups.append(("Researched ref", state.art_research[:6]))
     if state.planning_mockup_image:
         groups.append(("Plan", [state.planning_mockup_image]))
     if prior_phase and prior_phase in state.visual_evidence:
@@ -810,13 +904,12 @@ def collect_visual_frames(
     # Also attach the crispest individual frames (opening + busy action + studies) so fine details are readable.
     extras: list[tuple[str, dict[str, Any]]] = []
     for item in (cur.get("images") or [])[:2]:
-        extras.append((f"{phase} — {item['label']}", item))
+        extras.append((f"{phase} â€” {item['label']}", item))
+    # Keep the source views sharp across revisions. Studies remain in the contact sheet.
+    for i, item in enumerate([*state.reference_images, *state.art_research], 1):
+        extras.append((f"I{i} {item.get('subject') or item['label']}", item))
     for item in studies[:2]:
-        extras.append((f"Study — {item['label']}", item))
-    for item in (state.reference_images or [])[:1]:
-        extras.append((f"Reference — {item['label']}", item))
-    for item in (state.art_research or [])[:1]:
-        extras.append((f"Researched — {item['label']}", item))
+        extras.append((f"Study - {item['label']}", item))
 
     for label, rec in extras:
         if len(frames) >= max_frames:

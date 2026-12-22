@@ -5,7 +5,7 @@ General coding defaults to **Agentic Build v2** (`agentic_build_v2`, policy `age
 ## How the default workflow runs
 
 1. **Phase 1 — Verifier (`hyperqwen`, medium, 98K, 4K thinking budget):**
-   - Optional host-owned web/Exa documentation lookup (`planner_research`) runs once during planning and is cached across revisions.
+   - Before planning, the verifier reads the brief and identifies external behaviors, standards, entities and visual references that affect the result. The host runs its public searches, retains source URLs and image receipts, and passes the evidence to planning. Self-contained requests can skip lookup with a recorded rationale. Plan revisions reuse the evidence.
    - `plan_contract` emits `SPEC.md`, observable acceptance criteria (`AC-1..AC-n`), and minimal executable interface stubs (`contract_commit`).
    - `plan_check` verifies the contract with a one-way blocker ratchet (prior minor issues cannot escalate to blockers on revision).
    - `author_tests` writes black-box acceptance tests strictly against `contract_commit` (with app directories masked during test fixes). Host-side `red_check` compiles every test, enforces executable `AC-n` coverage, rejects vacuous passes and Python/JS test-author crashes, and freezes `tests/acceptance/`.
@@ -18,6 +18,52 @@ General coding defaults to **Agentic Build v2** (`agentic_build_v2`, policy `age
    - `review` runs in a fresh context over the full diff and lint output (`ReviewOutput` JSON schema enforced in both `response_format` and system prompt). Any `blocker`/`major` finding runs `fix` on the same warm model, re-runs `acceptance`, and finishes with `final` host gates (`report.json` and `report.md`).
 
 > Legacy `agentic-build-v1` (OpenCode + game graphics/Blender refinement) remains supported when selected explicitly via `"policy": "agentic-build-v1"` or a legacy v1 profile config.
+
+## Scene and reference quality
+
+When a brief names a game as a positive reference, the workflow aims to **match or exceed its quality** in each requested aspect. A reference for gameplay sets expectations for controls, responsiveness, pacing and outcomes within the requested scope. An art reference sets expectations for composition, form, readability, lighting and effects. A title can supply either aspect or both. The planner respects explicit differences and uses original content.
+
+Research records each title and aspect. The plan links gameplay targets to retrieved documents and observable acceptance criteria, and art targets to supplied or retrieved images. Missing sources, targets or criteria block the plan. The final gameplay reviewer checks the implementation and the passing tests against the cited material. Each verdict must cite a passing test for the corresponding criterion. A below-target, missing or unverified verdict prevents completion.
+
+### Linking research to quality targets
+
+The host assigns each reference and aspect a stable ID within the run, such as R1 for appearance and R2 for gameplay. The planner receives these IDs with the eligible document or image numbers. The display title can describe the target in more detail. A supporting image can have its own optional standard, but cannot satisfy a required benchmark. Gameplay still needs a matching document and an observable acceptance criterion. Reviewers return the same reference IDs with their evidence.
+
+If the rest of the plan is valid, the planner can correct just the target links. When contract validation stops before the first plan commit, one explicit resume can reuse complete research without spending a plan revision or final repair attempt. Older checkpoints with unambiguous exact title and aspect pairs remain readable.
+
+### Validating visual references
+
+When public image research is enabled, the planner checks the original brief against retrieved material and lists the public subjects that need separate references. A benchmark named for appearance needs its own image. Both the initial search suggestions and the independent subject searches are available for retrieval. Missing coverage stops planning. One research resume can retry just the missing subjects, preserving the other records and the final repair budget. The host checks each candidate against publisher metadata or URL paths, ignores query strings and generated labels, and skips repeated image content. Factual gameplay citations must identify the work. Supplied images stay local.
+
+Before the artist starts, the vision reviewer inspects each image against the brief and records visible evidence. Missing, ambiguous and conflicting matches block asset creation. The host can replace a rejected web image twice while keeping its citation number and the other approved images. It never silently replaces a supplied image. The host checks file hashes on subsequent scene attempts. The visual review shares the artist's model by default. See the visual reference section in `report.md` and the full `reference_checks` in `report.json` for decisions and source details. This checks relevance, not authorship or licensing.
+
+### Reviewing composition and graphics
+
+The planner describes visible results and respects constraints from the user, project and environment. The plan checker flags invented restrictions on rendering tools, camera movement, world extent or asset formats. The screenshot dimensions describe the test viewport. They do not set the size of the world.
+
+Before production, the host renders the proposed SVG and rejects malformed or blank output. The visual reviewer compares the sketch with the brief and relevant verified references. It must support each judgment about perspective, composition and relative scale with visible evidence. It considers how much room the interaction needs, whether objects share the environment's viewpoint, and whether an image is a close-up or an example of intended framing. There are two layout attempts, including any usable planner sketch. A missing or rejected sketch gets a focused drafting pass. Repeated failure stops production without spending an artist attempt. Approval is tied to the contract, references and image hash.
+
+For visually demanding browser projects, the workflow runs `scene_assets` after the independent tests are frozen and before full implementation. The artist creates original assets and one representative scene at the real application entry point. The acceptance suite stays hidden. The reviewer judges the rendered scene at normal size. The artist gets the feedback and can revise in place, with two total attempts by default (`game_art.scene_attempts`). Exhaustion stops the run before full implementation.
+
+Register principal image assets under their planned IDs in `game-art.json`. The browser replays the same inputs with each registered image hidden in turn. HTML images and Canvas 2D image draws are supported. For games, the host checks that pixels change inside the playfield. The largest visible canvas outside interface panels is the default playfield. Mark the main interactive container with `data-scene-root` for a DOM or layered scene. Mark overlay controls with `data-scene-ui`. Keep thumbnails and studies outside the playfield. For a canvas-based HUD drawn inside the same canvas, the visual reviewer must also confirm that the registered subjects appear in play.
+
+The per-phase `art.json` records whole-page visibility and `scene_frames` for registered assets. Each measured frame includes the changed pixel count, bounds relative to the playfield, playfield dimensions and fraction of its area affected. The reviewer compares scale with the brief and the reference framing. The workflow imposes no universal size ratio. Modeled projects with Blender verification enabled require verified geometry and rendered studies.
+
+The scene and final graphics reviews evaluate perspective, composition, relative scale, materials, lighting, detail, depth and coherence in the intended style. A missing or failed check prevents approval even if the functional tests pass. `report.md` summarizes the layout and rendering decisions. `report.json` includes the individual checks and scene errors.
+
+## Comparing the first running interface
+
+For browser projects with supplied or researched reference images or a planning mockup, the workflow captures the first runnable implementation before acceptance and repair. This also happens when the build succeeds and developer tests fail. The visual reviewer receives the labeled reference images, mockup and actual browser frames. Its findings go to subsequent implementation, repair and code review. The run report links the comparison sheet and records the reviewed commit. Network access for research stays on the host.
+
+## Existing projects, verification and recovery
+
+Use `general-coding start --seed-dir <project>` with a v2 profile for an existing project. The verifier distinguishes externally visible changes from behavior-preserving refactors. A bug or new feature needs a failing reproduction on the original project. Additional tests named `test_preserve_*` must pass on the original project. A pure refactor requires passing characterization tests before and after implementation.
+
+The host freezes the JUnit test identities and their multiplicities alongside the acceptance files. Implementation checks, visual edits and final verification compare the observed cases against this manifest. Older checkpoints reconstruct the manifest from the frozen baseline and saved suite size.
+
+After a final gate fails, `general-coding resume --run <directory>` starts a focused repair from the saved verified checkpoint. The report records the checkpoint and failed gates. The repair uses the remaining wall-clock budget and reruns the final checks. Set `limits.final_repair_attempts` to adjust the default of one recovery attempt. Earlier phases and the accepted art pass remain available in the run history.
+
+The optional later art phase can refine approved scenes. Final verification recaptures the delivered revision after any rollback or repair. Visual completion requires a ready verdict, the planned runtime assets, and a match or better for each art target. The report records the selected scene, comparison sheets, test evidence and quality verdicts. These are model judgments grounded in the captured evidence. The tactical duel has a separate [benchmark art brief](../benchmarks/starship-duel/art-direction.md).
 
 ## Legacy graphics and UI for games (`agentic-build-v1`)
 
@@ -101,7 +147,7 @@ Enable General in the service configuration and submit a normal Build request fr
 }
 ```
 
-Preparation freezes the prompt, attachments, role profiles, project commands, and Docker image ID in the approval. Pauses take effect at step boundaries. Existing approved `agentic-build-v1` and `general-coding-v1` runs retain their original engines. [Historical General v1 configuration and replay](general-coding-v1.md)
+Workbench General v2 requires a Docker profile with `gate_network` set to `none`. The bundled Python profile uses `python:3.12-slim`. Make the configured image available locally before preparation. Preparation freezes the prompt, attachments, role profiles, project commands, and Docker image ID in the approval. For trusted CLI projects, an explicit `sandbox.kind` of `local` uses the local test runner. Set `allow_host_shell` to enable agent shell tools in stages that do not require filesystem masks. Pauses take effect at step boundaries. Existing approved `agentic-build-v1` and `general-coding-v1` runs retain their original engines. [Historical General v1 configuration and replay](general-coding-v1.md)
 
 ## Default General coding lineup (`agentic-build-v2`)
 

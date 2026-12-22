@@ -231,7 +231,7 @@
     el("review").textContent = result.review ? JSON.stringify(result.review, null, 2) : "";
     el("workspace-block").hidden = !result.worktree;
     el("workspace").textContent = result.worktree ? result.worktree + "\n" + JSON.stringify(result.tests || [], null, 2) : "";
-    el("resume").hidden = !["interrupted", "paused"].includes(row.status);
+    el("resume").hidden = !(row.can_resume ?? ["interrupted", "paused"].includes(row.status));
     el("pause").hidden = !["queued", "running"].includes(row.status);
     el("approve").hidden = row.status !== "prepared";
     el("apply").hidden = row.status !== "awaiting_apply" || !result.apply_digest;

@@ -24,11 +24,66 @@ class AcceptanceCriterion(StrictSchema):
     observable_check: str = Field(min_length=1, max_length=1000)
 
 
+class ReferenceAspect(StrictSchema):
+    title: str = Field(min_length=1, max_length=160)
+    aspect: Literal["art", "gameplay"]
+
+
+class ReferenceLink(ReferenceAspect):
+    # Older checkpoints predate reference IDs. Never override an explicit ID using the label.
+    reference_id: str = Field(default="", max_length=20)
+
+
+class QualityTarget(ReferenceLink):
+    standard: str = Field(min_length=1, max_length=800)
+    source_id: str = Field(min_length=1, max_length=20)
+    criterion: str = Field(default="", max_length=20)
+
+
+class QualityTargetRepair(StrictSchema):
+    quality_targets: list[QualityTarget] = Field(max_length=12)
+
+
+class QualityVerdict(ReferenceLink):
+    verdict: Literal["below", "matches", "exceeds", "unverified"]
+    evidence: str = Field(min_length=1, max_length=1200)
+    test_id: str = Field(default="", max_length=500)
+
+
+class GameplayAssessment(StrictSchema):
+    verdicts: list[QualityVerdict] = Field(max_length=12)
+
+
+class VisualSubject(StrictSchema):
+    name: str = Field(min_length=1, max_length=100)
+    query: str = Field(min_length=1, max_length=220)
+    alternate: str = Field(min_length=1, max_length=220)
+
+
+class ReferenceBrief(StrictSchema):
+    exclude_gameplay: list[str] = Field(default_factory=list, max_length=12)
+    subjects: list[VisualSubject] = Field(max_length=6)
+
+
+class ImageDecision(StrictSchema):
+    image_id: str = Field(pattern=r"^I[1-9][0-9]*$")
+    verdict: Literal["verified", "wrong", "uncertain"]
+    evidence: str = Field(min_length=1, max_length=600)
+
+
+class ReferenceReview(StrictSchema):
+    decisions: list[ImageDecision] = Field(max_length=6)
+
+
 class PlannerDocQueries(StrictSchema):
-    """Optional public documentation search queries proposed by the planner before drafting SPEC.md."""
+    """Public factual and visual searches chosen from the request before planning."""
     queries: list[str] = Field(default_factory=list, max_length=4)
 
-    @field_validator("queries")
+    visual_queries: list[str] = Field(default_factory=list, max_length=3)
+    rationale: str = Field(default="", max_length=1000)
+    references: list[ReferenceAspect] = Field(default_factory=list, max_length=12)
+
+    @field_validator("queries", "visual_queries")
     @classmethod
     def _bounded_queries(cls, value: list[str]) -> list[str]:
         cleaned: list[str] = []
@@ -55,6 +110,8 @@ class PlanAndContract(StrictSchema):
     modeled_game_assets: bool = False
     art_subjects: list[str] = Field(default_factory=list, max_length=12)
     svg_mockup: str | None = Field(default=None, max_length=120_000)
+    visual_quality_required: bool = False
+    quality_targets: list[QualityTarget] = Field(default_factory=list, max_length=12)
 
     def render_spec_md(self) -> str:
         lines = [
@@ -76,6 +133,13 @@ class PlanAndContract(StrictSchema):
             *(f"- **{c.id}**: {c.description} *(Observable: {c.observable_check})*" for c in self.acceptance_criteria),
             "",
         ]
+        if self.quality_targets:
+            lines += ["## Reference quality targets", ""]
+            for target in self.quality_targets:
+                prefix = f"{target.reference_id}, " if target.reference_id else ""
+                lines.append(f"- {target.title} ({prefix}{target.aspect}, {target.source_id}) "
+                             f"match or exceed {target.standard} {target.criterion}".rstrip())
+            lines.append("")
         if self.art_subjects:
             lines += [
                 "## 5b. Visual art subjects (`game-art.json`)",
@@ -108,7 +172,9 @@ class PlanIssue(StrictSchema):
 
 class PlanCheckResult(StrictSchema):
     approved: bool
+    visual_quality_required: bool = False
     issues: list[PlanIssue] = Field(default_factory=list, max_length=30)
+    unsupported_rendering_constraints: list[str] = Field(default_factory=list, max_length=8)
     is_game: bool = False
     modeled_game_assets: bool = False
     browser_replay: dict[str, Any] | None = None
@@ -131,14 +197,43 @@ class ArtResearchQueries(StrictSchema):
         return cleaned
 
 
+class MockupDraft(StrictSchema):
+    svg: str = Field(min_length=1, max_length=60000)
+
+
+class VisualCheck(StrictSchema):
+    passed: bool
+    evidence: str = Field(min_length=1, max_length=600)
+
+
+class LayoutReview(StrictSchema):
+    perspective: VisualCheck
+    composition: VisualCheck
+    relative_scale: VisualCheck
+
+
+class GraphicsReview(LayoutReview):
+    materials: VisualCheck
+    lighting: VisualCheck
+    detail: VisualCheck
+    depth: VisualCheck
+    coherence: VisualCheck
+
+
 class VisualCritiqueResult(StrictSchema):
     """Structured multimodal visual critique comparing rendered gameplay frames against references."""
     keep: Literal["candidate", "prior"] = "candidate"
     status: Literal["ready", "refine"] = "refine"
     shape_ready: bool = True
+    graphics: GraphicsReview | None = None
     summary: str = Field(min_length=1, max_length=3000)
     priorities: list[str] = Field(default_factory=list, max_length=6)
     visual_issues: list[str] = Field(default_factory=list, max_length=12)
+    verdicts: list[QualityVerdict] = Field(default_factory=list, max_length=12)
+
+
+class ChangeIntent(StrictSchema):
+    preserve_only: bool
 
 
 class TestBatchOutput(StrictSchema):
@@ -209,6 +304,7 @@ class WorkflowState(BaseModel):
 
     # Git commits anchoring every boundary
     head: str | None = None
+    seeded_project: bool = False
     scaffold_commit: str | None = None
     contract_commit: str | None = None
     acceptance_commit: str | None = None
@@ -219,6 +315,9 @@ class WorkflowState(BaseModel):
     best_failing: int | None = None
 
     # Plan & blocker ratchet state
+    research_intent: PlannerDocQueries | None = None
+    reference_brief: ReferenceBrief | None = None
+    reference_checks: list[dict[str, Any]] = Field(default_factory=list)
     planner_documentation: dict[str, Any] | None = None
     criteria: list[str] = Field(default_factory=list)
     contract_paths: list[str] = Field(default_factory=list)
@@ -229,6 +328,11 @@ class WorkflowState(BaseModel):
 
     # Independent tests & execution state
     suite_size: int = 0
+    suite_ids: list[str] | None = None
+    preserve_only: bool | None = None
+    recovery_attempts: int = 0
+    recovery_commit: str | None = None
+    last_verified_commit: str | None = None
     tested_criteria: list[str] = Field(default_factory=list)
     tester_mode: Literal["author", "fix"] = "author"
     tester_feedback: str | None = None
@@ -259,8 +363,14 @@ class WorkflowState(BaseModel):
     browser_replay: dict[str, Any] | None = None
     replay_corrected: bool = False
     planning_mockup_image: dict[str, Any] | None = None
+    mockup_review: dict[str, Any] | None = None
     reference_images: list[dict[str, Any]] = Field(default_factory=list)
     art_research: list[dict[str, Any]] = Field(default_factory=list)
+    visual_quality_required: bool = False
+    quality_targets: list[QualityTarget] = Field(default_factory=list)
+    approved_scene: str | None = None
+    scene_feedback: list[str] = Field(default_factory=list)
+    after_first_playable: str = "acceptance"
     visual_evidence: dict[str, Any] = Field(default_factory=dict)
     shape_phase: str | None = None
     finish_phase: str | None = None

@@ -88,11 +88,11 @@ class Commands(StrictModel):
 
 
 class Sandbox(StrictModel):
-    kind: Literal["local", "docker"] = "local"
-    image: str | None = None
+    kind: Literal["local", "docker"] = "docker"
+    image: str | None = "python:3.12-slim"
     gate_network: str = "none"
     extra_mounts: list[str] = Field(default_factory=list)
-    allow_host_shell: bool = True
+    allow_host_shell: bool = False
     must_not_exist: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -110,6 +110,7 @@ class Limits(StrictModel):
     implement_attempts: int = Field(2, ge=1)
     repair_rounds: int = Field(8, ge=1)
     no_progress_rounds: int = Field(3, ge=1)
+    final_repair_attempts: int = Field(1, ge=0, le=5)
     review_rounds: int = Field(3, ge=0)
     disputes_per_test: int = Field(1, ge=0)
     max_arbitrations: int = Field(3, ge=1)
@@ -123,7 +124,7 @@ class Limits(StrictModel):
 
 
 class PlannerResearchConfig(StrictModel):
-    """Host-owned public documentation lookup during Phase 1 planning (zero extra GPU swaps)."""
+    """Host-owned factual and visual reference research before planning."""
     enabled: bool = True
     provider: Literal["exa", "ollama", "brave"] = "exa"
     max_queries: int = Field(2, ge=1, le=4)
@@ -138,6 +139,7 @@ class GameArtConfig(StrictModel):
     use_blender: bool = True
     require_blender_assets: bool = True
     artist_image: str | None = None
+    scene_attempts: int = Field(2, ge=1, le=5)
     shape_rounds: int = Field(2, ge=0, le=5)
     finish_rounds: int = Field(2, ge=1, le=5)
     silhouette_iou: float = Field(0.85, ge=0.1, le=1.0)
