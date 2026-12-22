@@ -1,0 +1,21 @@
+{
+  "binaries": {
+    "cublas64_13.dll": "101ae2b98be62704ec96e90a3c49373b76122fc6b502497a7b6fae9ab0f01564",
+    "cublasLt64_13.dll": "517b6a69ac9faa7354cffcbd92179aec0cc18a8f6237d36b28d9adfe8c912d8d",
+    "cudart64_13.dll": "352ba4ebe61e9a3b171f357a3daf5dd15b6af4a9857673ff893bd6fd2964c075",
+    "ggml-base.dll": "48bb57b875d332ba8df5709c9014752e67642982bbf61bd88d0570f0d5f0331f",
+    "ggml-cpu.dll": "2d425f2db00a19d8a3378db6a44fec162b21ea5525e64e47a4af3040dc19cde0",
+    "ggml-cuda.dll": "f57e4a6407dbfb0b82bf5fa9695227849319d98f7698e3debec617d6ac059a71",
+    "ggml.dll": "d18b992ac9aeac82d3349b97131465a747e852e076b4b09a44df33340e663117",
+    "llama-common.dll": "a1ddc527a614909e6c69874bca1dc458770ebd274a4d70434d97728a776ed6a3",
+    "llama-server-impl.dll": "59614127289b968b118be65d987fea0ad02ee47164f96bf7e03bbf5870eba9d7",
+    "llama-server.exe": "e21166dc88fefa2d74de6d24b1f70d2697b20b5bab1d4f97a41bb4682632d82a",
+    "llama.dll": "4861d6b5ff2fa18d7ef6ca0ab92ac977ccf00e1d7326516ce25c4ec3d514f8fe",
+    "mtmd.dll": "529408f69335d12a83fc1547d7f3cca8aeab5df357d1945867d6673891a33311"
+  },
+  "weights": {
+    "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+    "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf": "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
+    "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf": "7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827"
+  }
+}

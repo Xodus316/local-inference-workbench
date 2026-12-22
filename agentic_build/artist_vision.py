@@ -1,4 +1,5 @@
 """Check the owned artist's actual image transport with a tool-free visual challenge."""
+import base64
 import hashlib
 from io import BytesIO
 import json
@@ -36,6 +37,14 @@ def read_codes(bridge, timeout):
               "of each attached image, in attachment order, separated by spaces. Ignore all other text.")
     payload = {"model": bridge.model, "stream": True, "max_tokens": 100, "temperature": 0,
                "messages": [{"role": "user", "content": prompt}]}
+    if getattr(bridge, "inline_vision", False):
+        # Turbo can still consume reasoning tokens before transcribing the cards.
+        payload["max_tokens"] = 2048
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+        payload["messages"][0]["content"] = [{"type": "text", "text": prompt}] + [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(raw).decode()}}
+            for _, raw in bridge.artist_frames
+        ]
     request = Request(bridge.endpoint + "/v1/chat/completions", json.dumps(payload).encode(),
                       {"Authorization": "Bearer " + bridge.api_key, "Content-Type": "application/json"})
     chunks = []

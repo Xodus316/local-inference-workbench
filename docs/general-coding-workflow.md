@@ -2,20 +2,22 @@
 
 General coding defaults to **Agentic Build v2** (`agentic_build_v2`, policy `agentic-build-v2`): a contract-first, phase-grouped workflow built directly on local OpenAI-compatible HTTP APIs and a thin host-controlled coding tool loop (no OpenCode binary required).
 
+The default for every model role is **Glimmer 1.5 Windows Turbo** with DFlash-2 and vision. [Installation and independent review](glimmer-windows.md) and [benchmark evidence](glimmer-nano-results-2026-12-22.md) cover the change.
+
 ## How the default workflow runs
 
-1. **Phase 1 — Verifier (`hyperqwen`, medium, 98K, 4K thinking budget):**
+1. **Planning and independent test design**
    - Before planning, the verifier reads the brief and identifies external behaviors, standards, entities and visual references that affect the result. The host runs its public searches, retains source URLs and image receipts, and passes the evidence to planning. Self-contained requests can skip lookup with a recorded rationale. Plan revisions reuse the evidence.
    - `plan_contract` emits `SPEC.md`, observable acceptance criteria (`AC-1..AC-n`), and minimal executable interface stubs (`contract_commit`).
    - `plan_check` verifies the contract with a one-way blocker ratchet (prior minor issues cannot escalate to blockers on revision).
    - `author_tests` writes black-box acceptance tests strictly against `contract_commit` (with app directories masked during test fixes). Host-side `red_check` compiles every test, enforces executable `AC-n` coverage, rejects vacuous passes and Python/JS test-author crashes, and freezes `tests/acceptance/`.
-2. **Phase 2 — Lead Builder (`seal2`, high, 200K) — 1 GPU swap from Phase 1:**
+2. **Implementation and repair**
    - `implement` runs a thin host tool loop (`list_files`, `read_file`, `search_text`, `write_file`, `edit_file`, `run_command`, `finish`) with tool-time `ScopePolicy`, `--tmpfs` masking of `tests/acceptance`, stuck-loop detection, and host-controlled auto-compaction at 75% of the context window.
    - `acceptance` runs `build`, `dev_tests`, and the frozen acceptance suite in network-isolated Docker containers (`--network=none`) with automatic container cleanup on timeout.
    - `repair` fixes failing checks with automatic rollback to `best_commit` on regressions. Repeated failures trigger `diagnose` with acceptance test source visibility so genuine test-side defects route cleanly to `arbitrate`.
-3. **Phase 3 — Arbitration, Code Review & Fix (`seal2`, high, 200K — 0 swaps from Phase 2):**
+3. **Arbitration, review and fixes**
    - `arbitrate` resolves test disputes strictly from `SPEC.md` and test source (`test_wrong` rulings reset per-test dispute quota, bounded by `max_arbitrations`).
-   - `review` runs in a fresh context over the full diff and lint output (`ReviewOutput` JSON schema enforced in both `response_format` and system prompt). Any `blocker`/`major` finding runs `fix` on the same warm model, re-runs `acceptance`, and finishes with `final` host gates (`report.json` and `report.md`).
+   - `review` runs in a fresh context over the full diff and lint output (`ReviewOutput` JSON schema enforced in both `response_format` and system prompt). Any `blocker`/`major` finding runs `fix` on the configured fixer, re-runs `acceptance`, and finishes with `final` host gates (`report.json` and `report.md`).
 
 > Legacy `agentic-build-v1` (OpenCode + game graphics/Blender refinement) remains supported when selected explicitly via `"policy": "agentic-build-v1"` or a legacy v1 profile config.
 
@@ -113,20 +115,20 @@ For a registered Blender file, the host opens the scene in background mode and f
 
 ## Run from the command line
 
-Install the repository with `python -m pip install .`. Provision Git, Docker (for sandboxed project profiles), and your pinned local models. Copy one of the v2 example profiles ([two-model-python.config.json](../agentic_build_v2/examples/two-model-python.config.json) or [two-model-browser.config.json](../agentic_build_v2/examples/two-model-browser.config.json)) and configure its build, developer test, and acceptance commands. No OpenCode executable is needed for `agentic-build-v2`.
+Install the repository and [configure the Windows Turbo files](glimmer-windows.md). Use the [Python profile](../agentic_build_v2/examples/glimmer-python.config.json) by default or select the [browser profile](../agentic_build_v2/examples/glimmer-browser.config.json). Adapt the project commands to your application.
 
 ```powershell
-general-coding start --config agentic_build_v2/examples/two-model-browser.config.json --run runs/example --prompt-file brief.txt --general-lineup state/general-lineup-pin.json
+general-coding start --config agentic_build_v2/examples/glimmer-browser.config.json --run runs/example --prompt-file brief.txt --lineup-pin state/glimmer-lineup.json
 general-coding status --run runs/example
 general-coding resume --run runs/example
 ```
 
-The optional `--general-lineup` (or `--lineup-pin`) flag reads `general-lineup-pin.json`, verifies model manifests, and defaults to **Phase 1 = `hyperqwen`**, **Phase 2 + Phase 3 = `seal2`** (while honoring any explicit role overrides such as `hyperinkling` or `gemma31-iq4`). Use `general-coding approve --run runs/example` if `approve_plan: true` is set. The delivered workspace is in `runs/example/workspace`, with machine-readable and human-readable reports in `report.json` and `report.md`.
+Use `--independent-review` for a separate Seal2 reviewer on a managed lineup. Use `general-coding approve --run runs/example` for a paused plan. The delivered workspace is in `runs/example/workspace` with reports in `report.json` and `report.md`.
 
 For a prepare/approve split, the General launcher accepts the same v2 profile or Workbench service configuration:
 
 ```powershell
-python examples/hyperqwen/general_workflow.py prepare --data runs/trial --config agentic_build_v2/examples/two-model-browser.config.json --request request.json --pin state/general-lineup-pin.json
+python examples/hyperqwen/general_workflow.py prepare --data runs/trial --config agentic_build_v2/examples/glimmer-browser.config.json --request request.json --pin state/glimmer-lineup.json
 python examples/hyperqwen/general_workflow.py start --data runs/trial --manifest-sha256 <printed-hash> --execute
 ```
 
@@ -141,7 +143,7 @@ Enable General in the service configuration and submit a normal Build request fr
     "general_coding": {
       "policy": "agentic-build-v2",
       "workflow_config": "/path/to/project.v2.config.json",
-      "lineup_pin": "/path/to/state/general-lineup-pin.json"
+      "lineup_pin": "/path/to/state/glimmer-lineup.json"
     }
   }
 }
@@ -153,9 +155,10 @@ Workbench General v2 requires a Docker profile with `gate_network` set to `none`
 
 | Phase / Step | Default Model |
 |---|---|
-| Phase 1: Plan, plan check & independent acceptance tests | HyperQwen (`hyperqwen`, medium, 98K, 4K thinking) |
-| Phase 2: Implementation, repair & repeated-failure diagnosis | Qwen4 on Seal2 (`seal2`, high, 200K) |
-| Phase 3: Dispute arbitration, code review & review fixes | Qwen4 on Seal2 (`seal2`, high, 200K — 0 GPU swaps from Phase 2) |
+| Planning, plan check and independent acceptance tests | Glimmer |
+| Implementation, repair and repeated-failure diagnosis | Glimmer |
+| Arbitration, code review and review fixes | Glimmer with optional Seal2 for review only |
+| Game artist and visual critic | Glimmer with the vision projector |
 | Red check, build, tests, suite integrity & final verdict | Host commands (`--network=none` Docker / local) |
 
 Optional 3-model overrides remain supported via `roles.builder` / `roles.phase3` (for example `hyperinkling` in Phase 2 or `gemma31-iq4` in Phase 3). [December 9 Agentic Build v2 trial results](agentic-build-v2-results-2026-12-09.md) · [Historical December 7 v1 results](agentic-build-results-2026-12-07.md)

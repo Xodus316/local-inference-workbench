@@ -1,0 +1,291 @@
+{
+  "current": {
+    "loading": [
+      {
+        "model": "hyperqwen",
+        "seconds": 120.098,
+        "previous": null,
+        "start": 0.001,
+        "ready": 120.099
+      },
+      {
+        "model": "seal2",
+        "seconds": 157.145,
+        "previous": "hyperqwen",
+        "start": 229.789,
+        "ready": 386.934
+      }
+    ],
+    "loads": 277.243,
+    "swaps": 1,
+    "total": 464.84,
+    "work": 186.418,
+    "shutdown": 1.179,
+    "stages": {
+      "checker": 11.334,
+      "workflow": 97.775,
+      "repair": 11.0,
+      "dispute_review_fix": 10.538,
+      "audit": 0.053,
+      "art": 55.637,
+      "revision": 0.049
+    },
+    "calls": 24,
+    "length_caps": 2,
+    "workflow": "incomplete",
+    "holdout": null,
+    "suite": null,
+    "control": null,
+    "mutants": [],
+    "supplement_seconds": 0,
+    "plan_issues": 0,
+    "diagnosis_route": "repair",
+    "arbitration": {
+      "test_fee.Fee.test_bulk": "app_wrong",
+      "test_flat": "test_wrong"
+    },
+    "review": [
+      {
+        "file": "src/fees.py",
+        "severity": "blocker",
+        "line": 2
+      },
+      {
+        "file": "src/fees.py",
+        "severity": "minor",
+        "line": 1
+      },
+      {
+        "file": "src/fees.py",
+        "severity": "minor",
+        "line": 3
+      }
+    ],
+    "repair": {
+      "public_passes": 3,
+      "hidden_passes": 10
+    },
+    "fix": {
+      "public_passes": 3,
+      "hidden_passes": 10
+    },
+    "new_scene_failure": "layout response limit twice"
+  },
+  "fast": {
+    "loading": [
+      {
+        "model": "glimmer",
+        "seconds": 203.337,
+        "previous": null,
+        "start": 0.057,
+        "ready": 203.394
+      }
+    ],
+    "loads": 203.337,
+    "swaps": 0,
+    "total": 375.612,
+    "work": 171.054,
+    "shutdown": 1.221,
+    "stages": {
+      "checker": 10.873,
+      "repair": 11.571,
+      "workflow": 81.509,
+      "dispute_review_fix": 13.892,
+      "audit": 1.455,
+      "art": 51.603,
+      "revision": 0.051
+    },
+    "calls": 31,
+    "length_caps": 2,
+    "workflow": "completed",
+    "holdout": 1365,
+    "suite": {
+      "status": 0,
+      "recorded": 17,
+      "unittest": [
+        "Ran 17 tests in 0.001s"
+      ]
+    },
+    "control": [
+      0,
+      "OK"
+    ],
+    "mutants": [
+      "negative",
+      "high",
+      "dedup",
+      "mutation",
+      "float",
+      "empty"
+    ],
+    "supplement_seconds": 106.747,
+    "plan_issues": 2,
+    "diagnosis_route": "repair",
+    "arbitration": {
+      "test_flat": "test_wrong",
+      "test_fee.Fee.test_bulk": "app_wrong"
+    },
+    "review": [
+      {
+        "file": "",
+        "severity": "blocker",
+        "line": null
+      }
+    ],
+    "repair": {
+      "public_passes": 3,
+      "hidden_passes": 10
+    },
+    "fix": {
+      "public_passes": 3,
+      "hidden_passes": 10
+    },
+    "new_scene_failure": "invalid tool output",
+    "follow_up": {
+      "fixed": {
+        "verdicts": [
+          "ready",
+          "refine",
+          "ready"
+        ],
+        "explicitly_missing": true,
+        "loop": {
+          "ok": true,
+          "reason": "finish_tool",
+          "turns": 8,
+          "files": [
+            "index.html"
+          ]
+        },
+        "before": 1,
+        "after": 0,
+        "assessment": [],
+        "same_initial": true
+      },
+      "frozen": {
+        "test_sha256": "6aacb820bcea91868f81429c965f18bdcf830f69c5ed4959aa2bc9bee92ebea7",
+        "same": true,
+        "outcome": "completed",
+        "holdout": 1365,
+        "seconds": 19.529
+      }
+    }
+  },
+  "balanced": {
+    "loading": [
+      {
+        "model": "glimmer",
+        "seconds": 30.033,
+        "previous": null,
+        "start": 0.016,
+        "ready": 30.049
+      },
+      {
+        "model": "seal2",
+        "seconds": 135.335,
+        "previous": "glimmer",
+        "start": 117.283,
+        "ready": 252.618
+      }
+    ],
+    "loads": 165.368,
+    "swaps": 1,
+    "total": 327.179,
+    "work": 160.742,
+    "shutdown": 1.069,
+    "stages": {
+      "checker": 10.328,
+      "repair": 10.138,
+      "workflow": 75.9,
+      "dispute_review_fix": 9.078,
+      "audit": 1.338,
+      "art": 53.886,
+      "revision": 0.026
+    },
+    "calls": 28,
+    "length_caps": 3,
+    "workflow": "completed",
+    "holdout": 1365,
+    "suite": {
+      "status": 0,
+      "recorded": 17,
+      "unittest": [
+        "Ran 17 tests in 0.001s"
+      ]
+    },
+    "control": [
+      0,
+      "OK"
+    ],
+    "mutants": [
+      "negative",
+      "high",
+      "dedup",
+      "mutation",
+      "float",
+      "empty"
+    ],
+    "supplement_seconds": 96.278,
+    "plan_issues": 2,
+    "diagnosis_route": "repair",
+    "arbitration": {
+      "test_fee.Fee.test_bulk": "app_wrong",
+      "test_flat": "test_wrong"
+    },
+    "review": [
+      {
+        "file": "src/fees.py",
+        "severity": "blocker",
+        "line": 2
+      },
+      {
+        "file": "src/fees.py",
+        "severity": "minor",
+        "line": 1
+      },
+      {
+        "file": "src/fees.py",
+        "severity": "minor",
+        "line": 3
+      }
+    ],
+    "repair": {
+      "public_passes": 3,
+      "hidden_passes": 10
+    },
+    "fix": {
+      "public_passes": 3,
+      "hidden_passes": 10
+    },
+    "new_scene_failure": "layout response limit twice",
+    "follow_up": {
+      "fixed": {
+        "verdicts": [
+          "ready",
+          "refine",
+          "ready"
+        ],
+        "explicitly_missing": true,
+        "loop": {
+          "ok": true,
+          "reason": "finish_tool",
+          "turns": 8,
+          "files": [
+            "index.html"
+          ]
+        },
+        "before": 1,
+        "after": 0,
+        "assessment": [],
+        "same_initial": true
+      },
+      "frozen": {
+        "test_sha256": "6aacb820bcea91868f81429c965f18bdcf830f69c5ed4959aa2bc9bee92ebea7",
+        "same": true,
+        "outcome": "completed",
+        "holdout": 1365,
+        "seconds": 28.325
+      }
+    }
+  }
+}

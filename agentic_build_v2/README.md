@@ -1,12 +1,12 @@
-# Agentic Build v2 (Option B Prototype)
+# Agentic Build v2
 
-A contract-first, two-model local coding workflow designed to fix the core latency, test-qualification, and fragmentation issues observed in the v1 `agentic_build/` engine.
+Glimmer 1.5 Windows Turbo serves all ten model roles by default. [Configure managed or resident operation](../docs/glimmer-windows.md) and [review the benchmark evidence](../docs/glimmer-nano-results-2026-12-22.md).
 
 ## What Changed vs. `agentic_build/`
 
 | Area | v1 (`agentic_build/`) | v2 (`agentic_build_v2/`) |
 | --- | --- | --- |
-| **Model schedule** | 4–5 models ping-ponging across 7+ steps on one GPU | **3-phase residency lineup:** Phase 1 `hyperqwen` → Phase 2 `hyperinkling` → Phase 3 `seal2` (**2 GPU swaps total**, including Phase 3 review fixes!) |
+| **Model schedule** | Multiple model swaps | One Glimmer server per build, optional independent Seal2 review |
 | **Interface contract** | Prose `SPEC.md` only; implementer & tester interpret signatures/DOM separately | **Contract-first:** Planner emits `SPEC.md` + **executable contract stubs** (`NotImplementedError` / `data-testid` HTML) compiled before testing |
 | **Independent tests** | Runs *after* implementation with read access to app source; red check accepts syntax/import crashes | Runs **before** implementation against `contract_commit` stubs (true black-box); **strict AST + red check** rejects `SyntaxError`/`NameError`/`_FailedTest` |
 | **Execution primitives** | OpenCode spawned for every step + `CompactionWatch` + regex JSON extraction | **Direct HTTP structured JSON Schema** for verdicts/tests + **thin host-controlled tool loop** (`tool_loop.py`) with immediate tool-time scope enforcement |
@@ -23,12 +23,12 @@ A contract-first, two-model local coding workflow designed to fix the core laten
 python -m unittest discover -s tests -p "test_agentic_build_v2*.py" -v
 
 # Run against local OpenAI-compatible servers (vLLM / Seppia / llama.cpp / Ollama /v1)
-python -m agentic_build_v2 start --config agentic_build_v2/examples/two-model-python.config.json --run runs/demo --prompt "Build a CLI word frequency counter..."
+python -m agentic_build_v2 start --config agentic_build_v2/examples/glimmer-python.config.json --run runs/demo --prompt "Build a CLI word frequency counter..."
 
 # Localized bug fix on an existing repository (auto-routes to `localized` tier)
-python -m agentic_build_v2 start --config agentic_build_v2/examples/two-model-python.config.json --run runs/bugfix --seed-dir path/to/repo --prompt "Fix off-by-one in merge_ranges"
+python -m agentic_build_v2 start --config agentic_build_v2/examples/glimmer-python.config.json --run runs/bugfix --seed-dir path/to/repo --prompt "Fix off-by-one in merge_ranges"
 ```
 
-## Wiring Your Existing GPU Arbiter / General Lineup
+## Existing profiles
 
-Pass `--lineup-pin state/general-lineup-pin.json` (or set `"general_lineup_pin"` in your config JSON) to use `GeneralLineupLease` ([lineup_lease.py](lineup_lease.py)), which reuses your pinned `hyperqwen`, `hyperinkling`, and `seal2` hardware owners from `examples/hyperqwen/general_lineup.py` with exact-owner stop, transport drain, and manifest verification before every GPU swap.
+The two-model Python and browser examples preserve the earlier HyperQwen and Seal2 routing with an explicit compatible lineup pin. Saved jobs retain their recorded configuration. See the [workflow guide](../docs/general-coding-workflow.md).

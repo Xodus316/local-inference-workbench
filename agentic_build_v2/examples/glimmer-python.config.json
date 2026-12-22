@@ -1,0 +1,58 @@
+{
+  "models": {
+    "glimmer": {
+      "kind": "openai",
+      "model": "muse-glimmer-1.5-30b-int4",
+      "base_url": "http://127.0.0.1:19876/v1",
+      "api_key_env": "GLIMMER_API_KEY",
+      "context": 200000,
+      "output_tokens": 32768,
+      "thinking_token_budget": null,
+      "reasoning_effort": "xhigh",
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "stream": true
+    }
+  },
+  "roles": {
+    "verifier": "glimmer",
+    "builder": "glimmer",
+    "phase3": "glimmer"
+  },
+  "commands": {
+    "build": "{python} -m compileall -q src",
+    "dev_tests": "{python} .agentic/tools/junit_unittest.py tests/dev .agentic/dev-junit.xml",
+    "acceptance": "{python} .agentic/tools/junit_unittest.py tests/acceptance {junit}",
+    "lint": [],
+    "acceptance_dir": "tests/acceptance"
+  },
+  "sandbox": {
+    "kind": "docker",
+    "image": "python:3.12-slim",
+    "gate_network": "none",
+    "allow_host_shell": false
+  },
+  "limits": {
+    "plan_revisions": 2,
+    "test_author_attempts": 3,
+    "test_group_size": 4,
+    "implement_attempts": 2,
+    "repair_rounds": 6,
+    "no_progress_rounds": 2,
+    "review_rounds": 1,
+    "disputes_per_test": 1,
+    "max_tool_turns": 35,
+    "wall_clock_seconds": 3600,
+    "llm_timeout_seconds": 600
+  },
+  "planner_research": {
+    "enabled": true,
+    "provider": "exa",
+    "max_queries": 2,
+    "timeout_seconds": 15,
+    "results_per_query": 3
+  },
+  "tier": "auto",
+  "plugin": "python",
+  "environment_notes": "Python 3.12+ standard library only. Put package source under src/, developer tests under tests/dev/, and independent acceptance tests under tests/acceptance/."
+}

@@ -2,6 +2,8 @@
 
 Run a quick summary, compare two independent answers, or prepare a code change using models on your own machine. The workbench pairs a Python/LangGraph workflow engine with Ollama or an explicitly pinned local Strata backend, a PC control panel and a streaming chat interface. SQLite stores approved inputs, model calls and results so you can inspect how an answer was produced.
 
+**General coding now defaults to Glimmer 1.5 Windows Turbo** for every Agentic Build v2 role. On the test RTX 3090, Glimmer matched Nano on Snake and Commerce and completed the same frozen Python job faster than Seal2. Independent Seal2 review is opt-in. [Set up Glimmer](docs/glimmer-windows.md) or [compare the runs and failures](docs/glimmer-nano-results-2026-12-22.md).
+
 ## Start on a PC
 
 Install Python 3.11 or newer, Git, and Ollama. Start Ollama and use `ollama list` to find an installed model. The service and Ollama run on the same machine.
@@ -45,7 +47,7 @@ In the December 8 graphics trials, all three local artists produced their strong
 
 All six December 7 benchmark runs passed the held-out checks. The updated workflow finished the refactor 36% faster and took 13% longer across all three tasks. Starship passed its automated checks and placed fourth in the operator's gameplay ranking. [Benchmark, checkpoint replay and playtest results](docs/agentic-build-results-2026-12-07.md)
 
-In a separate three-model Starship duel trial, the operator ranked Seal2 first for graphics, followed by HyperInkling and HyperQwen. HyperInkling delivered the most playable first pass and remains the General coding implementer. [Before-and-after screenshots, repair findings and timings](docs/starship-duel-graphics-2026-12-07.md)
+In a separate three-model Starship duel trial, the operator ranked Seal2 first for graphics, followed by HyperInkling and HyperQwen. HyperInkling delivered the most playable first pass in that earlier trial. [Before-and-after screenshots, repair findings and timings](docs/starship-duel-graphics-2026-12-07.md)
 
 See [model choices by role](#model-choices-by-role) for the lineup and benchmark scores.
 

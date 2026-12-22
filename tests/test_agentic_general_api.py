@@ -228,7 +228,9 @@ class AgenticGeneralApiTests(unittest.TestCase):
             req_path = root / "request.json"
             req_path.write_text(json.dumps({"mode": "build", "prompt": "Build a CLI"}), encoding="utf-8")
             wb_cfg = root / "wb.json"
-            wb_cfg.write_text(json.dumps({"build": {"enabled": True, "general_coding": {}}}), encoding="utf-8")
+            legacy = Path(__file__).resolve().parents[1] / "agentic_build_v2/examples/two-model-python.config.json"
+            wb_cfg.write_text(json.dumps({"build": {"enabled": True, "general_coding": {
+                "workflow_config": str(legacy)}}}), encoding="utf-8")
             run_dir = root / "run"
             self.assertEqual(general_cli_main(["prepare", "--data", str(run_dir), "--config", str(wb_cfg), "--request", str(req_path), "--pin", str(pin_path)]), 0)
             manifest_bytes = (run_dir / "agentic-manifest.json").read_bytes()

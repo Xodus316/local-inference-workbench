@@ -30,16 +30,17 @@ def profile(settings):
     else:
         use_v2 = settings.policy == "agentic-build-v2"
         cfg_path = (
-            Path(v2_profiles.__file__).parent / "examples" / "two-model-python.config.json"
+            Path(v2_profiles.__file__).parent / "examples" / "glimmer-python.config.json"
             if use_v2
             else Path(v1_profiles.__file__).parent / "examples" / "python-cli.config.json"
         )
     if use_v2:
         config = v2_profiles.load_config(cfg_path)
-        if settings.lineup_pin:
-            from agentic_build_v2.lineup_lease import with_general_lineup
-            config = with_general_lineup(config, Path(settings.lineup_pin))
-        return config
+        from agentic_build_v2.lineup_lease import bind_for_start
+        return bind_for_start(config, settings.lineup_pin, independent_review=settings.independent_review,
+                              resident=settings.resident_glimmer)
+    if settings.independent_review or settings.resident_glimmer:
+        raise ValueError("Glimmer options require Agentic Build v2")
     config = v1_profiles.load(cfg_path)
     if settings.lineup_pin:
         from agentic_build.general_models import with_general_lineup

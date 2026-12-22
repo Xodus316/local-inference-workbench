@@ -1,4 +1,4 @@
-"""Typed configuration for the two-model, contract-first coding workflow."""
+"""Typed configuration for the contract-first coding workflow."""
 from __future__ import annotations
 
 import json
@@ -38,7 +38,7 @@ class ModelProfile(StrictModel):
 
 
 class TwoModelRoles(StrictModel):
-    """Phase-grouped role routing for single-GPU residency (1-2 GPU swaps per run).
+    """Phase-grouped role routing. The default Glimmer profiles share one model.
 
     - Phase 1 (`planner`, `plan_checker`, `tester`) -> `verifier` (e.g. HyperQwen)
     - Phase 2 (`implementer`, `repairer`) -> `builder` (e.g. HyperInkling)

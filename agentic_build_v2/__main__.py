@@ -1,4 +1,4 @@
-"""CLI entrypoint for the Option B contract-first, two-model workflow prototype."""
+"""CLI entrypoint for the contract-first Agentic Build workflow."""
 from __future__ import annotations
 
 import argparse
@@ -19,11 +19,14 @@ def _read_prompt(args: argparse.Namespace) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m agentic_build_v2", description="Contract-first, two-model coding workflow")
+    parser = argparse.ArgumentParser(prog="python -m agentic_build_v2", description="Contract-first coding workflow")
     sub = parser.add_subparsers(dest="command", required=True)
 
     start = sub.add_parser("start", help="Create and run a new build")
-    start.add_argument("--config", required=True, help="Path to workflow JSON config")
+    start.add_argument("--config", default=Path(__file__).parent / "examples" / "glimmer-python.config.json",
+                       help="Project profile (default Glimmer Python)")
+    start.add_argument("--independent-review", action="store_true", help="Use pinned Seal2 for the reviewer role only")
+    start.add_argument("--resident", action="store_true", help="Use an already running Glimmer server")
     start.add_argument("--run", required=True, help="Output directory for this run")
     start.add_argument("--prompt", help="Inline prompt text")
     start.add_argument("--prompt-file", help="Path to prompt text file")
@@ -31,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     start.add_argument("--tier", choices=["auto", "localized", "standard", "interactive"], help="Override complexity tier")
     start.add_argument(
         "--lineup-pin", "--general-lineup", dest="lineup_pin",
-        help="Path to general-lineup-pin.json for single-GPU hardware ownership (default: HyperQwen -> Seal2 -> Seal2)",
+        help="Path to a locally configured model lineup for single-GPU ownership",
     )
     start.add_argument("--game-art", action="store_true", help="Enable Phase 4 visual/game-art refinement loop")
     start.add_argument(
@@ -62,9 +65,8 @@ def main(argv: list[str] | None = None) -> int:
             cfg = cfg.model_copy(update={
                 "game_art": cfg.game_art.model_copy(update={"enabled": True, "visual_references": refs[:3]}),
             })
-        if args.lineup_pin:
-            from .lineup_lease import with_general_lineup
-            cfg = with_general_lineup(cfg, args.lineup_pin)
+        from .lineup_lease import bind_for_start
+        cfg = bind_for_start(cfg, args.lineup_pin, independent_review=args.independent_review, resident=args.resident)
         run = WorkflowRun.create(run_dir, cfg, _read_prompt(args), seed_dir=args.seed_dir)
         state = run.execute()
         print(json.dumps({

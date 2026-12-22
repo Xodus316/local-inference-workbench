@@ -1,4 +1,4 @@
-"""Single-GPU hardware lease adapter for pinned HyperQwen / HyperInkling / Qwen4 Seal2 backends.
+"""Single-GPU hardware lease adapter for Glimmer and the General backends.
 
 Reuses the exact-owner stop, transport drain, and manifest verification from
 `examples/hyperqwen/general_lineup.py` while keeping Phase 1 / Phase 2 / Phase 3
@@ -24,8 +24,29 @@ DEFAULT_GENERAL_BUILDER = "seal2"
 DEFAULT_GENERAL_PHASE3 = "seal2"
 
 
+def bind_for_start(config: Config, pin_path=None, *, independent_review=False, resident=False) -> Config:
+    """Resolve new jobs only. Resume always uses the recorded configuration."""
+    if config.roles.verifier != "glimmer":
+        if independent_review or resident:
+            raise ValueError("These options require a Glimmer profile")
+        return with_general_lineup(config, pin_path) if pin_path else config
+    from .glimmer import DEFAULT_PIN
+    if resident:
+        if independent_review or pin_path or config.general_lineup_pin or set(config.models) != {"glimmer"}:
+            raise ValueError("Resident Glimmer requires a single unmanaged profile without a model switch")
+        return config
+    pin_path = pin_path or config.general_lineup_pin or (DEFAULT_PIN if DEFAULT_PIN.is_file() else None)
+    if independent_review:
+        if not pin_path:
+            raise ValueError("Independent review requires a Glimmer and Seal2 lineup pin")
+        config = config.model_copy(update={
+            "roles": config.roles.model_copy(update={"reviewer": "seal2"})
+        })
+    return with_general_lineup(config, pin_path) if pin_path else config
+
+
 def with_general_lineup(config: Config, pin_path: str | Path) -> Config:
-    """Bind a v2 Config to the installed General lineup pin (default: HyperQwen -> Seal2 -> Seal2).
+    """Bind a v2 Config to the installed General lineup pin.
 
     Preserves any explicit role overrides that reference aliases present in the pin; otherwise
     assigns Phase 1 (verifier) to `hyperqwen` and Phase 2 + Phase 3 (builder, phase3) to `seal2`.
@@ -35,8 +56,23 @@ def with_general_lineup(config: Config, pin_path: str | Path) -> Config:
     raw_models = pin.get("models") or {}
     if not raw_models:
         raise ValueError(f"Lineup pin {pin_resolved} contains no models")
+    if "glimmer" in config.roles.model_dump().values():
+        for alias in set(config.roles.model_dump(exclude_none=True).values()):
+            if alias not in raw_models:
+                raise ValueError(f"Missing {alias} in lineup. Configure Glimmer or select a legacy profile explicitly.")
+        if raw_models["glimmer"]["backend"] != "glimmer":
+            raise ValueError("Expected the Windows Turbo backend for Glimmer")
+        if config.roles.reviewer == "seal2" and raw_models["seal2"]["backend"] != "seal2":
+            raise ValueError("Expected a separate Seal2 reviewer")
 
     def _profile_for(alias: str, arm: dict[str, Any]) -> ModelProfile:
+        if alias == "glimmer":
+            from .glimmer import CONTEXT, MODEL, PORT
+            if (arm["context"], arm["model"], arm["port"]) != (CONTEXT, MODEL, PORT):
+                raise ValueError("Glimmer identity does not match the tested Windows Turbo profile")
+            return config.models[alias].model_copy(update={
+                "base_url": f"http://127.0.0.1:{PORT}/v1", "model": MODEL, "context": CONTEXT,
+            })
         ctx = int(arm["context"])
         out_tokens = 24576 if alias in {"hyperqwen", "hyperinkling"} else min(32768, ctx // 2)
         thinking = 8192 if alias == "hyperqwen" else (4096 if alias == "hyperinkling" else min(16384, out_tokens // 2))
@@ -127,9 +163,7 @@ class GeneralLineupLease:
         for p in (str(adapters), str(repo_root)):
             if p not in sys.path[:2]:
                 sys.path.insert(0, p)
-        import general_lineup  # type: ignore
-
-        pin = json.loads(self.pin_path.read_text(encoding="utf-8"))
+        pin = json.loads(self.pin_path.read_text(encoding="utf-8-sig"))
         models = pin.get("models") or {}
         needed = set(self.config.models.keys())
         missing = sorted(needed - set(models))
@@ -140,7 +174,12 @@ class GeneralLineupLease:
         for alias in sorted(needed):
             arm = models[alias]
             backend_kind = arm["backend"]
-            factory = general_lineup.BACKENDS[backend_kind]
+            if backend_kind == "glimmer":
+                from .glimmer import GlimmerOwner
+                factory = GlimmerOwner
+            else:
+                import general_lineup  # type: ignore
+                factory = general_lineup.BACKENDS[backend_kind]
             owner = factory(work_root / alias, arm["pin"], port=arm["port"])
             if (owner.model, owner.context, owner.pin["model_manifest_sha256"]) != (
                 arm["model"], arm["context"], arm["package_sha256"],
@@ -223,7 +262,9 @@ class GeneralLineupLease:
         # The native bridge only attaches challenge frames under the artist profile.
         # End the current turn first. The subsequent critique acquires its own profile.
         self._turn_stack.close()
-        with bridge.turn_profile("agentic_game_artist", "medium"):
+        with ExitStack() as scope:
+            if hasattr(bridge, "turn_profile"):
+                scope.enter_context(bridge.turn_profile("agentic_game_artist", "medium"))
             receipt = verify(bridge, frames, timeout)
         self.log("artist_vision_check", {"model": model_name, **receipt})
         return receipt

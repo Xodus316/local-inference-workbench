@@ -43,9 +43,9 @@ def main(argv=None):
         prompt = prompt_for(request.model_dump())
         if isinstance(config, v2_profiles.Config):
             config = with_references(config, request)
-            if args.pin:
-                from agentic_build_v2.lineup_lease import with_general_lineup
-                config = with_general_lineup(config, args.pin)
+            if args.pin or "build" not in raw_config:
+                from agentic_build_v2.lineup_lease import bind_for_start
+                config = bind_for_start(config, args.pin)
             WorkflowRun.create(directory, config, prompt)
             manifest.write_text(json.dumps({"engine": "agentic-build-v2", "prompt": prompt,
                                             "config": config.model_dump(mode="json")}, indent=2), encoding="utf-8")

@@ -15,6 +15,8 @@ class AgenticCodingConfig(Record):
     policy: Literal['agentic-build-v2', 'agentic-build-v1'] = 'agentic-build-v2'
     workflow_config: str | None = Field(default=None, min_length=1)
     lineup_pin: str | None = Field(default=None, min_length=1)
+    independent_review: bool = False
+    resident_glimmer: bool = False
 
 
 class GeneralCodingConfig(Record):

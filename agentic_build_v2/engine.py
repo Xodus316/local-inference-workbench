@@ -114,6 +114,22 @@ class SimpleModelLease:
         state.active_model = model_name
         return ResolvedEndpoint(model_name=model_name, base_url=profile.base_url, model_id=profile.model)
 
+    def verify_vision(self, model_name, frames, timeout=90):
+        from .glimmer import MODEL, PORT
+        profile = self.config.models[model_name]
+        if profile.model != MODEL or profile.base_url.rstrip("/") != f"http://127.0.0.1:{PORT}/v1":
+            return None
+        import os
+        from types import SimpleNamespace
+        from agentic_build.artist_vision import verify
+        client = SimpleNamespace(model=MODEL, endpoint=profile.base_url.rstrip("/")[:-3],
+                                 api_key=os.environ.get(profile.api_key_env or "", ""),
+                                 inline_vision=True, sample_effort="xhigh", artist_frames=(),
+                                 wait_cleanup=lambda: None)
+        receipt = verify(client, frames, timeout)
+        self.log("artist_vision_check", {"model": model_name, **receipt})
+        return receipt
+
     def close(self) -> None:
         self.active = None
 

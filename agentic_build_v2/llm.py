@@ -130,7 +130,11 @@ def _base_request_body(model_id: str, profile: ModelProfile, messages: list[dict
     }
     if profile.stream:
         body["stream_options"] = {"include_usage": True}
-    if profile.reasoning_effort is not None:
+    if model_id == "muse-glimmer-1.5-30b-int4":
+        body.update(top_k=64, min_p=0.0, chat_template_kwargs={
+            "enable_thinking": True, "reasoning_effort": profile.reasoning_effort or "xhigh",
+        })
+    elif profile.reasoning_effort is not None:
         body["reasoning_effort"] = profile.reasoning_effort
     if profile.thinking_token_budget is not None and profile.send_thinking_budget_in_body:
         body["thinking_token_budget"] = profile.thinking_token_budget
