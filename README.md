@@ -4,6 +4,8 @@ Run a quick summary, compare two independent answers, or prepare a code change u
 
 **General coding now defaults to Glimmer 1.5 Windows Turbo** for every Agentic Build v2 role. On the test RTX 3090, Glimmer matched Nano on Snake and Commerce and completed the same frozen Python job faster than Seal2. Independent Seal2 review is opt-in. [Set up Glimmer](docs/glimmer-windows.md) or [compare the runs and failures](docs/glimmer-nano-results-2026-12-22.md).
 
+**December 26 RTX 3090 results.** Nano caught all six planted Python defects, but the hybrid Starship Duel run spent 2h 17m authoring tests and stopped before implementation. [See why we restored Glimmer, plus Turbo, Forge, Basalt and Strata results](docs/glimmer-nano-results-2026-12-26.md).
+
 ## Start on a PC
 
 Install Python 3.11 or newer, Git, and Ollama. Start Ollama and use `ollama list` to find an installed model. The service and Ollama run on the same machine.
